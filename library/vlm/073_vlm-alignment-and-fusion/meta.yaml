@@ -1,0 +1,23 @@
+id: VLM073
+slug: vlm-alignment-and-fusion
+title: 多模态大模型（如 VLM）的核心挑战是什么？即如何实现不同模态信息（如视觉和语言）的有效对齐和融合？
+category: 综合面试
+section: §2 VLM 八股
+difficulty: Medium
+tags: [模态鸿沟, 对齐, 融合, Connector, Cross-Attention]
+source:
+  repo: QiZishi/Autumn-Recruitment-Tutorials-for-LLM
+  path: tutorials/extra_doc/LLM & VLM & Agent 面试问题总结.md
+  license: MIT
+  commit: 8583d1f8fee9e5cd7403faee9e58ee21f163b62c
+  url: https://github.com/QiZishi/Autumn-Recruitment-Tutorials-for-LLM/blob/main/tutorials/extra_doc/LLM%20%26%20VLM%20%26%20Agent%20%E9%9D%A2%E8%AF%95%E9%97%AE%E9%A2%98%E6%80%BB%E7%BB%93.md
+key_points:
+  - 核心挑战是模态鸿沟：视觉信息是密集、具体、连续的像素矩阵，语言是稀疏、抽象、结构化的离散符号序列
+  - 对齐（Alignment）：建立跨模态语义连接，让视觉概念与语言符号指向同一事物；主流做法是表示空间对齐，CLIP 的对比学习是经典范式
+  - 融合（Fusion）：在对齐基础上做深度交互以完成推理；主流两类实现——连接器（MLP/Q-Former 把视觉特征转成视觉词元拼进 LLM，LLaVA）与跨模态注意力（文本作 Query 查视觉 K/V，Flamingo/BLIP-2）
+follow_ups:
+  - question: 「对齐」和「融合」分别解决什么问题？
+    answer: 对齐解决「指代同一事物」：让模型知道图中奔跑的狗的像素集合与文本 a running dog 语义等价；融合解决「深度交互与推理」：如回答「穿红衣服的人在做什么」，要同时理解视觉属性与动作并结合起来推理，而不只是识别。
+  - question: 连接器路线与跨模态注意力路线，融合分别发生在哪里？
+    answer: 连接器路线先把视觉特征转成视觉词元、与文本词元拼接后送进 LLM，融合由 LLM 统一处理（代表 LLaVA）；跨模态注意力在 LLM 的某些层插入模块，文本作 Query 查询视觉 K/V，生成每一步都能动态关注图像不同区域（代表 Flamingo、BLIP-2）。
+related_items: [T1-07, T1-06]

@@ -1,0 +1,24 @@
+id: VLM017
+slug: clip-as-vision-tower
+title: 主流多模态模型为什么都用 CLIP 系当视觉塔？
+category: 视觉编码器
+section: 二、编码器
+difficulty: Medium
+tags: [CLIP, 视觉塔, 语义对齐, MAE]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 接 LLM 时，编码器的语义对齐度比视觉表征质量更重要
+  - CLIP 经过图文对比预训练，输出向量本身带语义，且与语言空间有粗略对齐，映射起来容易得多
+  - MAE 的表示质量其实很好，但它是纯视觉目标训出来的，与语言空间无关，接 LLM 反而更费劲
+  - MAE 的主战场是纯视觉任务（检测、分割、医学影像），优势是不依赖图文对、可吃任意规模图像数据
+follow_ups:
+  - question: 如果任务是医学影像分割，视觉塔该选 CLIP 还是 MAE？
+    answer: 纯视觉分割更看重表征质量与领域适配，MAE 不依赖图文对、可以吃任意规模图像，是更自然的选择；CLIP 的优势在于与语言空间对齐，适合要接 LLM 做跨模态理解的任务。
+  - question: 为什么「视觉表征质量好」不足以保证接 LLM 后效果好？
+    answer: 接 LLM 要求视觉向量落进语言语义邻域。MAE 的表征质量虽好，但训练目标纯视觉、与语言空间无关，映射器需要额外学会把视觉特征翻译到语义邻域，对齐更费劲；CLIP 的向量已与语言粗略对齐，更容易映射。
+related_items: [T1-07, T1-05]

@@ -1,0 +1,23 @@
+id: VLM002
+slug: multimodal-data-challenges
+title: 多模态的数据工作难在哪？
+category: 基础概念
+section: 一、多模态的基本盘
+difficulty: Medium
+tags: [数据工程, 图文对, CapFilt, 指令数据]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 「有数据」不等于「数据能用」：网页图文对获取成本低，但图不对文、正文与图无关是常态，噪声极大
+  - 预训练关键工序是洗数据：CLIP 分数粗过滤 → Captioner 重新生成描述 → Filter 判真伪（BLIP 的 CapFilt 就是这套）
+  - 指令微调阶段几乎没有现成的高质量多模态指令数据，LLaVA 用纯文本 GPT-4 合成问答对，拿语言先验补视觉标注缺口
+follow_ups:
+  - question: 为什么预训练阶段「洗数据」比「找数据」更关键？
+    answer: 图文对在网页里天然存在，获取不是瓶颈；但大量样本图不对文、正文与图无关，直接拿来训练等于教模型错误对齐。所以要先过滤与重写，把噪声样本挡在训练之前，数据质量决定了模型学到的图文对应是否可信。
+  - question: 指令微调数据为什么不能只靠继续爬网页图文对？
+    answer: 网页图文对基本是「图 + 短描述」，缺少「图像 + 多样指令 + 理想回答」的三元组结构，也没有对话、推理、细节描述等任务形态；高质量多模态指令数据几乎没有现成来源，LLaVA 才转而用纯文本 GPT-4 合成。
+related_items: [T1-07]

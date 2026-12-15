@@ -1,0 +1,23 @@
+id: VLM043
+slug: clip-forward-pass
+title: CLIP 的前向流程说一下
+category: 基石模型
+section: 五、基石模型
+difficulty: Medium
+tags: [CLIP, 双塔, InfoNCE, 温度系数]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 两个独立编码器：图像塔是 ViT 或 ResNet，文本塔是 Transformer，各自输出向量后经线性投影到同一维度 d，再做 L2 归一化
+  - 一个批次取 N 组图文对，两两点积得 N×N 相似度矩阵，对角线是正样本对；损失对这个矩阵按行和按列分别做交叉熵，同时要求每张图找到自己的文本、每段文本找到自己的图
+  - 温度系数是可学习的，由模型自己决定相似度的锐度；整个过程没有分类头，也没有生成解码器
+follow_ups:
+  - question: CLIP 的损失为什么要在行、列两个方向都做交叉熵？
+    answer: 只按行做只约束「每张图找到自己的文本」；对称地按列再做一次，才同时约束「每段文本找到自己的图」，两个方向互为正样本，避免单向匹配；这就是对称的 InfoNCE 形式。
+  - question: 温度系数在 CLIP 里起什么作用？
+    answer: 温度系数控制相似度分布的锐度：值越小分布越尖锐、对难负样本的区分越强；CLIP 里它是可学习参数，由模型在训练中自己决定合适的锐度，不需要人工固定。
+related_items: [T1-07, T1-05]

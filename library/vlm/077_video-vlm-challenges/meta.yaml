@@ -1,0 +1,24 @@
+id: VLM077
+slug: video-vlm-challenges
+title: 在处理视频等多模态数据时，相比于静态图片，VLM 需要额外解决哪些问题？（例如，如何表征时序信息？）
+category: 综合面试
+section: §2 VLM 八股
+difficulty: Hard
+tags: [视频, 时序建模, 计算开销, 长距离依赖, 多模态融合]
+source:
+  repo: QiZishi/Autumn-Recruitment-Tutorials-for-LLM
+  path: tutorials/extra_doc/LLM & VLM & Agent 面试问题总结.md
+  license: MIT
+  commit: 8583d1f8fee9e5cd7403faee9e58ee21f163b62c
+  url: https://github.com/QiZishi/Autumn-Recruitment-Tutorials-for-LLM/blob/main/tutorials/extra_doc/LLM%20%26%20VLM%20%26%20Agent%20%E9%9D%A2%E8%AF%95%E9%97%AE%E9%A2%98%E6%80%BB%E7%BB%93.md
+key_points:
+  - 时序信息表征：要理解动作、事件顺序与因果；方案有帧采样+融合（关键帧特征经时间注意力/3D 卷积/拼接池化聚合）与时空建模（3D CNN 或 Video Transformer 如 ViViT）
+  - 巨大计算和存储开销：短视频可能数百上千帧；用稀疏采样只处理变化显著或代表性帧，并对逐帧特征做压缩/池化减少 token 数
+  - 长距离依赖：关键因果可能跨很长的时间窗，需要 Transformer 这类全局感受野架构建模帧间关系
+  - 多模态融合更复杂：视频常伴随音频与字幕，要解决视觉时序、音频流、文本信息的同步对齐与融合
+follow_ups:
+  - question: 视频 VLM 怎么控制计算与 token 数量？
+    answer: 一方面是稀疏采样：只处理变化显著或具有代表性的帧，而不是逐帧全量处理；另一方面是特征压缩：对逐帧特征做压缩或池化，减少送入后续模型的 token 数，从而控制前向计算与显存开销。
+  - question: 视频时序信息有哪两类建模思路？
+    answer: 一类是帧采样+融合：抽关键帧分别提特征，再用时间注意力、3D 卷积或简单的拼接池化聚合时序；另一类是时空建模：直接用 3D CNN 或 Video Transformer（如 ViViT）在提特征阶段同时考虑空间与时间维度。
+related_items: [T1-02, T1-04]

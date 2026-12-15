@@ -1,0 +1,23 @@
+id: VLM055
+slug: llava-two-stage-training
+title: LLaVA 的两阶段训练分别干什么？
+category: 基石模型
+section: 五、基石模型
+difficulty: Medium
+tags: [LLaVA, 特征对齐, 指令微调, 数据量]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 第一阶段特征对齐：冻结视觉编码器和 LLM，只训投影器，数据约 59 万条图文对（主要来自 CC3M，转成「描述这张图」形式），让视觉 token 落到 LLM 的语义邻域
+  - 第二阶段指令微调：解冻 LLM 或用 LoRA，数据约 15 万条多模态指令，涵盖对话、细节描述、复杂推理三类，让模型学会按指令用图
+  - 顺序不能反：没有第一阶段，视觉 token 还是乱码，直接做指令微调等于让它学一门没有字母表的语言
+follow_ups:
+  - question: LLaVA 的两阶段训练为什么不能反过来做？
+    answer: 第一阶段是特征对齐，冻结两端只训投影器，让视觉 token 落进 LLM 的语义邻域；如果跳过它直接做指令微调，视觉 token 对 LLM 还是乱码，等于让它学一门没有字母表的语言，指令微调学不到有效映射。
+  - question: 两个阶段的数据规模与训练目标有什么差别？
+    answer: 第一阶段约 59 万条图文对（主要来自 CC3M，转成描述形式），只训投影器做特征对齐；第二阶段约 15 万条多模态指令，涵盖对话、细节描述、复杂推理，解冻 LLM 或 LoRA，学按指令用图。
+related_items: [T2-01, T2-02, T1-06]

@@ -1,0 +1,24 @@
+id: VLM028
+slug: linear-projector-enough
+title: 一层线性投影够用吗？
+category: 映射器与对齐
+section: 三、映射器
+difficulty: Easy
+tags: [线性投影, LLaVA, 信息瓶颈, 长图]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 小规模实验够，生产环境基本不会停在它上面
+  - 优点：参数极少（百万级）、训练极快、几乎不需额外数据、不引入信息瓶颈，视觉 token 一个不少，细粒度信息保留最好
+  - 缺点：不压缩也不融合，token 数等于 patch 数，长图会让 LLM 序列爆掉；只有线性变换能力，跨模态语义融合完全靠 LLM 自己去学
+  - 适合数据量有限、追求最小改动接入的场景；图像分辨率本来很低（224×224 这类）时也能凑合
+follow_ups:
+  - question: 线性投影「细粒度信息保留最好」，为什么生产环境不把它当终局？
+    answer: 因为它不压缩：token 数等于 patch 数，长图或高分辨率输入会让 LLM 序列爆掉、注意力与 KV Cache 成本飙升；同时它只有线性变换能力，跨模态融合完全靠 LLM 自学，所以生产会转向 MLP 或带压缩的映射器。
+  - question: LLaVA-1.0 用一层线性、1.5 换成两层 MLP，背后的取舍是什么？
+    answer: 线性投影参数少、训练快且不丢 token，适合最小改动接入；LLaVA-1.5 的消融显示从线性升到两层 MLP（引入非线性）有稳定提升，继续加深收益递减，于是两层 MLP 成为后续主流选择。
+related_items: [T1-06, T1-05]

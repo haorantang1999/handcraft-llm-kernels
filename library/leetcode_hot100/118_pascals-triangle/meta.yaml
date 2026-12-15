@@ -1,0 +1,36 @@
+id: LC118
+number: 118
+slug: pascals-triangle
+title: 杨辉三角
+difficulty: Easy
+topics:
+- 动态规划
+pattern: 动态规划
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/pascals-triangle/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#118
+freq:
+  rank: 345
+  value: 11
+  companies:
+  - 美团
+  - 腾讯
+  - 虾皮
+  - 字节跳动
+  - 快手
+  - 百度
+  - 亚马逊
+core:
+  kind: function
+  className: Solution
+  method: generate
+  params:
+  - name: numRows
+    type: int
+  returns: int[][]
+  mutates: -1
+compare: exact
+summary: 逐行构造：每行两端为 1，中间为上一行相邻两数之和。时间 O(numRows^2) / 空间 O(numRows^2)。

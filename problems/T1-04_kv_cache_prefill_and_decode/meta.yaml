@@ -1,0 +1,183 @@
+id: T1-04
+track: T1
+slug: kv_cache_prefill_and_decode
+title: 支持 Prefill 与增量 Decode 的 KV Cache 自回归注意力
+difficulty: Hard
+time_limit_min: 30
+requires_grad: false
+requires_cuda: false
+
+signature: "def forward_with_kv_cache(q_proj, k_proj, v_proj, o_proj, x: torch.Tensor, past_kv: Optional[tuple[torch.Tensor, torch.Tensor]], rope_fn) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]"
+
+banned_calls:
+  - F.scaled_dot_product_attention
+  - torch.nn.functional.scaled_dot_product_attention
+
+core_formula: |
+  # 本次调用只处理新 token x: [B, T, D]
+  q     = x @ W_q^T                         -> [B, H_q,  T, Dh]
+  k_new = rope(x @ W_k^T, pos = past_len + [0..T-1])   -> [B, H_kv, T, Dh]
+  v_new = x @ W_v^T                         -> [B, H_kv, T, Dh]
+
+  # KV Cache：past_k 中存的是**已经旋转过**的 K，只做拼接、绝不再次旋转
+  k_all = cat([past_k, k_new], dim=-2)      -> [B, H_kv, past_len + T, Dh]
+  v_all = cat([past_v, v_new], dim=-2)
+  # GQA：第 h 个 Q 头用第 h // group 个 KV 头（repeat_interleave）
+  k_rep = repeat_interleave(k_all, group, dim=1)
+
+  # 矩形右对齐 causal mask：本次第 i 行（绝对位置 past_len+i）可见 key <= past_len+i
+  causal[i, j] = (j <= past_len + i),       shape [T, past_len + T]
+  scores = q @ k_rep^T / sqrt(Dh)           # [B, H_q, T, past_len+T]
+  scores = scores.masked_fill(~causal, -inf)
+  out    = softmax(scores) @ v_all_expanded  -> o_proj -> [B, T, D]
+
+  # 等价性契约（本题核心）：
+  #   out(一次 Prefill S=16) == concat(out(Prefill 11), out(decode[11..15]))
+  #   逐位误差 < 1e-5；cache 的每个历史前缀在后续步骤中必须逐位不变。
+
+io_contract:
+  inputs:
+    - name: q_proj / k_proj / v_proj / o_proj
+      shape: "nn.Linear（bias=False）：q_proj [H_q*Dh, D]，k_proj/v_proj [H_kv*Dh, D]，o_proj [D, H_q*Dh]"
+      dtype: "float32（按 x 的 dtype）"
+      note: "head_dim = Dh 由 rope_fn.head_dim 给出，H_q / H_kv 由投影层 out_features 推导"
+    - name: x
+      shape: "[B, T, D]，T 是本次调用的新 token 数（Prefill/Chunked Prefill 时 T>1）"
+      dtype: "float32 / float16 / bfloat16"
+      note: "必须支持非连续（transpose 后）张量；T=1 即逐 Token Decode"
+    - name: past_kv
+      shape: "Optional[(past_k, past_v)]，各 [B, H_kv, past_len, Dh]"
+      dtype: "与 x 相同"
+      note: "None 表示首次 Prefill；past_k 是已经施加过 RoPE 的 K（绝对位置 0..past_len-1），禁止再次旋转"
+    - name: rope_fn
+      shape: "可调用对象：rope_fn(t, position_offset) -> t_rot，t: [B, H, T, Dh]"
+      dtype: "—"
+      note: "对象必须暴露 head_dim 属性；只对新产生的 K 调用，绝对位置从 past_len 开始"
+  outputs:
+    - name: out
+      shape: "[B, T, D]"
+      dtype: "与 x.dtype 严格一致"
+    - name: (k_cache, v_cache)
+      shape: "[B, H_kv, past_len + T, Dh]"
+      dtype: "与 x.dtype 严格一致"
+      note: "k_cache 存的是已旋转的 K；历史前缀必须逐位保留（追加写语义）"
+
+roofline: |
+  Prefill 与 Decode 的瓶颈完全不同（以 7B、32 层、D=4096、H_q=32、H_kv=4 为例）：
+  - Prefill（S 大）：每层权重矩阵乘 FLOPs = 2·B·S·4·D²（q/k/v/o 合计），
+    注意力本体 = 4·B·H_q·S²·Dh。S=2048 时 FLOPs ≈ 2·1·2048·4·4096² ≈ 2.75e11/层，
+    32 层 ≈ 8.8 TFLOP；H100 约 1000 TFLOPS（FP16）→ 理论下限 ≈ 8.8 ms，
+    而权重读取只要 ≈ 14 GB / 3.35 TB/s ≈ 4.2 ms —— 算术强度 > 1，属于 Compute-bound，
+    GPU 的 tensor core 被打满，所以 Prefill 越大越划算（吞吐高）。
+  - Decode（T=1）：注意力本体只有 4·B·H_q·1²·Dh ≈ 0，每层只做 2·4·D² ≈ 134 MFLOP，
+    却要读 4·D²·2 Byte = 134 MB 权重：算术强度 ≈ 2 FLOP/Byte，远低于拐点，
+    属于极度 Memory-bound。H100 上每 token 上限 ≈ 134MB / 3.35TB/s ≈ 0.04 ms/层，
+    32 层 ≈ 1.3 ms/Token，与算力几乎无关。
+  这就是 vLLM 要做 continuous batching + chunked prefill 的原因：把 Decode 的
+  空闲算力与 Prefill 的带宽空闲混在一起，PagedAttention 把 KV Cache 按块管理，
+  避免 512 MiB/请求的连续显存内碎片。
+
+edge_cases:
+  - "先跑一次 S_prefill=11，再连续跑 5 步 S_decode=1，最终输出必须与一次性跑 S=16 全序列逐位在 1e-5 内完全等价"
+  - "Chunked Prefill (past_len > 0 且 cur_len > 1)：Causal Mask 必须是矩形右对齐下三角 [cur_len, past_len+cur_len]，不能是 [cur_len, cur_len] 方阵"
+  - "RoPE 位置偏移：新 K 的绝对位置必须从 past_len 开始，不能从 0 重新数"
+  - "past_k 中存的是已旋转 K：拼接后不得再次施加 RoPE（外部传入的 cache 前缀必须逐位保留）"
+  - "S=1 单步 Decode：mask 退化为全 1，输出只依赖历史 + 当前 token"
+  - "非连续（transpose 后）x 输入必须支持"
+  - "GQA：H_q / H_kv > 1 时 KV 头扩展必须 repeat_interleave（第 h 个 Q 头用第 h // group 个 KV 头）"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "对已旋转过的 past_k 在拼接后又重复施加了一次 RoPE"
+    root_cause: |
+      cache 中存的是已旋转的 K，但 buggy_1 先把 ``k_pre = cat([past_k, k_new])``
+      拼好，再对整段调用 ``rope_fn(k_pre, 0)``（相当于把拼接后的 K 当成
+      "尚未旋转的新序列"从头旋转）。
+      - 首帧（past_kv=None）时 cache 里只有新 K，整段旋转一次恰好正确，
+        所以一次性全序列 Prefill 完全正确、不会暴露任何异常；
+      - 增量 Decode / Chunked Prefill 时，历史 K 被旋转第二次，相位变成 2 倍，
+        输出随缓存步数静默漂移。形状、dtype、mask 全部合法，不报错。
+    symptom: "单次 Prefill 与参考实现逐位一致；进入 Decode 后输出偏差随步数累积，S=16 一次性 vs 11+5 步不等价"
+    detection: "Gate 3：degenerate_incremental_decode / prime_chunked_prefill / degenerate_external_cache 前向数值超差 → NUMERICAL_FAIL；post_check 的 cache 前缀不变性断言也能直接抓到"
+  - variant: 2
+    file: buggy_2.py
+    title: "Chunked Prefill 的 causal mask 用 [cur_len, cur_len] 方阵贴在最左侧"
+    root_cause: |
+      buggy_2 先构造 ``square = tril(ones(cur_len, cur_len))``，然后把它覆盖到
+      ``[cur_len, past_len + cur_len]`` 打分矩阵的**最左** cur_len 列上。
+      - past_len == 0（一次性 Prefill）：最左 cur_len 列就是全部 key，方阵正确；
+      - cur_len == 1（逐 Token Decode）：1x1 方阵没有上三角，等价于全 1，正确；
+      - past_len > 0 且 cur_len > 1（Chunked Prefill）：mask 应当右对齐到 key 维末尾
+        （第 i 行允许 j <= past_len+i），左对齐后新 token 会漏看一部分历史 key，
+        同时能偷看同 chunk 内未来 token 的 key。形状合法、不报错、softmax 正常。
+    symptom: "一次 Prefill 与逐 Token Decode 都正确；只有 11+5 这类 chunked prefill 的数值错"
+    detection: "Gate 3：prime_chunked_prefill / noncontiguous_streaming 前向数值超差 → NUMERICAL_FAIL；pytest 的 chunked-vs-full 等价性测试同样命中"
+
+defense_qa:
+  - question: "为什么 Prefill 阶段通常是 Compute-bound（算力受限），而逐 Token Decode 阶段是极度的 Memory-bound（显存带宽受限）？"
+    answer: |
+      Prefill 一次处理 S 个 token，所有权重矩阵乘都变成 [S, D] × [D, D] 的大矩阵乘，
+      同一份权重被 S 个 token 复用：每读 1 个权重字节可以做 ~2S 次浮点运算，
+      算术强度 ≈ 2S FLOP/Byte。S=2048 时约 4096 FLOP/Byte，远高于 H100 的
+      ~300 FLOP/Byte 拐点（FP16），于是瓶颈是 tensor core 的 FLOPS，算力受限。
+      Decode 每次只处理 1 个 token，每个权重只被用一次：算术强度 ≈ 2 FLOP/Byte，
+      远低于拐点，于是瓶颈是 HBM 带宽（权重读取），GPU 的算力单元大部分时间在等数据。
+      这解释了两条工程结论：
+      1) 推理框架要 chunked prefill / continuous batching，把"算力空闲的 Decode"
+         和"带宽空闲的 Prefill"混批，才能同时吃满两个资源；
+      2) Decode 阶段优化术全部围绕"少读字节"：GQA/MQA（KV cache 变少）、
+         FP8/INT4 权重（权重字节变少）、投机解码（一次读权重多产出 token）。
+    calculation: |
+      以 7B 模型（32 层，D=4096）在 H100 SXM（FP16 约 1000 TFLOPS，HBM 3.35 TB/s）为例：
+      - Prefill S=2048：FLOPs ≈ 2 × 参数量 × S = 2 × 7e9 × 2048 = 2.87e13 FLOP
+        → 算力时间 = 2.87e13 / 1e15 = 0.0287 s = 28.7 ms；
+        权重读取 = 14 GB / 3.35 TB/s = 4.2 ms。
+        算力时间 / 带宽时间 ≈ 6.8 → Compute-bound。
+      - Decode T=1：FLOPs ≈ 2 × 7e9 = 1.4e10 FLOP → 算力时间 = 0.014 ms；
+        权重读取 = 14 GB / 3.35 TB/s = 4.2 ms。
+        带宽时间 / 算力时间 ≈ 300 → 极度 Memory-bound，实测每 token 约 4~6 ms，
+        与"读一遍 14GB 权重"的理论下限 4.2 ms 基本吻合。
+      也就是说：Decode 的算力利用率只有约 0.3%，GPU 只是在搬权重。
+  - question: "Chunked Prefill（past_len>0 且 cur_len>1）的 causal mask 为什么必须是矩形 [cur_len, past_len+cur_len] 的右对齐下三角？写错成方阵会发生什么？"
+    answer: |
+      带 KV Cache 的注意力里，本次第 i 个 query 的绝对位置是 past_len + i，
+      它可以看所有绝对位置 <= past_len + i 的 key：即全部 past（past_len 个）
+      加上本 chunk 内下标 0..i 的新 key。于是允许矩阵是
+      causal[i, j] = (j <= past_len + i)，形状 [cur_len, past_len + cur_len]，
+      也就是"右对齐的下三角"。
+      past_len=0 时它退化成标准 [S,S] 下三角；cur_len=1 时退化成全 1 行。
+      如果错写成 [cur_len, cur_len] 方阵并贴在最左侧：新 token 只能看到
+      绝对位置 0..i 的一小段历史（漏掉夹在中间的大段 past），同时第 i 行
+      之后的同 chunk 未来 token 没有被 mask（偷看未来），既降低质量又破坏
+      训练/推理一致性。错误完全静默：形状对、softmax 正常、只有数值偏。
+    calculation: |
+      设 past_len=2048、cur_len=512、H_q=32、B=1：
+      正确 mask 形状 [512, 2560]，布尔内存 = 512 × 2560 = 1.31 MB（每 batch 广播）；
+      错误方阵 [512, 512] 只覆盖 512 个 key，漏掉 2048 个历史 key 中的
+      2048 - 512 = 1536 个（平均每个新 token 漏掉 1536 - i ≈ 1328 个 key）。
+      被漏掉的历史 key 占比 = 1536 / 2560 = 60%：也就是说 chunked prefill 时
+      每个新 token 平均只看到了 40% 的上下文，长文档问答/RAG 场景会直接崩。
+      而正确 mask 下第 i 行可见 key 数 = 2048 + i + 1，平均 2304 个（90% 上下文）。
+  - question: "增量 Decode 时 RoPE 的 position_offset 为什么必须从 past_len 开始？如果每步都从 0 开始编号会怎样？"
+    answer: |
+      RoPE 是绝对位置编码：同一对 token 的 attention 分数只依赖它们的相对相位差
+      (pos_q - pos_k)·θ。Decode 第 t 步时，当前 query 的绝对位置是 t，
+      而 cache 里的 K 保存的是它们在各自历史步上的绝对位置 0..t-1。
+      如果新 query 从 0 重新编号，它与历史 key 的相位差会变成 (0 - k)·θ，
+      而真实值应是 (t - k)·θ：相对位置被整体平移了 t，注意力把"远处的 token"
+      误判成"身边的 token"。同理，如果对 past_k 再旋转一次，历史 key 的相位
+      变成 2·k·θ，与 query 的差值也错。两种错误都不会报错，只是生成质量随时间漂移
+      （典型症状：复读、答非所问、突然崩掉）。
+    calculation: |
+      以 head_dim=128、base=10000 为例，最高频通道 θ_0 = 1 rad/token：
+      第 t=100 步时正确相对相位差 = (100 - 0) × 1 = 100 rad ≈ 15.9 个完整周期；
+      若每步从 0 编号，则算成 0 rad —— 相位差 100 rad 完全不可分辨（余弦值任意），
+      相当于把位置 0 的 token 当成当前位置。
+      低频通道 θ_63 = 10000^(-126/128) ≈ 1.12e-4 rad/token，100 步只差 0.011 rad，
+      几乎不变；所以"高频通道先崩、低频通道后崩"是位置偏移错误的典型指纹。
+      这也解释了为什么 Decode 每一步都必须把 position_offset=past_len 显式传进
+      RoPE 核函数（vLLM 里就是 slot_mapping + 每序列的 seq_len 绝对位置）。
+
+mock_fit: ["T1", "T2"]
+tags: ["attention", "kv-cache", "prefill", "decode", "chunked-prefill", "rope", "gqa"]

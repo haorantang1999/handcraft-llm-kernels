@@ -1,0 +1,56 @@
+{
+  "core": [
+    {
+      "args": [
+        "abcabcbb"
+      ],
+      "expected": 3
+    },
+    {
+      "args": [
+        "bbbbb"
+      ],
+      "expected": 1
+    },
+    {
+      "args": [
+        ""
+      ],
+      "expected": 0
+    },
+    {
+      "args": [
+        "au"
+      ],
+      "expected": 2
+    },
+    {
+      "args": [
+        "dvdf"
+      ],
+      "expected": 3
+    }
+  ],
+  "acm": [
+    {
+      "input": "abcabcbb\n",
+      "output": "3\n"
+    },
+    {
+      "input": "bbbbb\n",
+      "output": "1\n"
+    },
+    {
+      "input": "pwwkew\n",
+      "output": "3\n"
+    },
+    {
+      "input": "",
+      "output": "0\n"
+    },
+    {
+      "input": "au\n",
+      "output": "2\n"
+    }
+  ]
+}

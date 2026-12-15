@@ -1,0 +1,23 @@
+id: VLM046
+slug: clip-zero-shot
+title: CLIP 的零样本分类怎么做？
+category: 基石模型
+section: 五、基石模型
+difficulty: Easy
+tags: [零样本, 提示模板, 相似度, CLIP]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 把每个候选类别名填进一个句子模板（比如 a photo of a {class}），用文本塔编码所有类别句子
+  - 用图像塔编码待分类图，取相似度最高的类别
+  - 不需要任何微调，也不需要见过该类别的标注样本，这是 CLIP 最有价值的地方
+follow_ups:
+  - question: 零样本分类为什么要把类名填进句子模板，而不是直接编码类名词？
+    answer: CLIP 训练时文本是自然句子，推理时只喂一个孤零零的类名词会让文本掉出训练分布；包进模板后更接近训练时的文本形态，上下文还能帮类名消歧，所以模板会明显影响零样本精度。
+  - question: 如果候选类别有上千个，工程上怎么避免重复计算？
+    answer: 文本塔对类别句子的编码与待分类图像无关，可以离线把全部类别模板句编码好并缓存；在线推理时只编码查询图像，再与缓存的文本向量做一次相似度比较/近邻搜索即可。
+related_items: [T1-07]

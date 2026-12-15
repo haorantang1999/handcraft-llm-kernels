@@ -1,0 +1,39 @@
+id: LC021
+number: 21
+slug: merge-two-sorted-lists
+title: 合并两个有序链表
+difficulty: Easy
+topics:
+- 链表
+pattern: 链表
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/merge-two-sorted-lists/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#21
+freq:
+  rank: 10
+  value: 332
+  companies:
+  - 字节跳动
+  - 美团
+  - 腾讯
+  - 快手
+  - 百度
+  - 虾皮
+  - 猿辅导
+  - 微软
+core:
+  kind: function
+  className: Solution
+  method: mergeTwoLists
+  params:
+  - name: list1
+    type: list
+  - name: list2
+    type: list
+  returns: list
+  mutates: -1
+compare: exact
+summary: 归并：哑节点 + 双指针，每次取两个链表中较小的节点接到尾部。时间 O(n1 + n2) / 空间 O(1)（不新建节点）。

@@ -1,0 +1,52 @@
+{
+  "core": [
+    {
+      "args": [
+        "list:[4,2,1,3]"
+      ],
+      "expected": "list:[1,2,3,4]"
+    },
+    {
+      "args": [
+        "list:[-1,5,3,4,0]"
+      ],
+      "expected": "list:[-1,0,3,4,5]"
+    },
+    {
+      "args": [
+        "list:[1]"
+      ],
+      "expected": "list:[1]"
+    },
+    {
+      "args": [
+        "list:[]"
+      ],
+      "expected": "list:[]"
+    },
+    {
+      "args": [
+        "list:[2,2,2]"
+      ],
+      "expected": "list:[2,2,2]"
+    }
+  ],
+  "acm": [
+    {
+      "input": "4\n4 2 1 3\n",
+      "output": "1 2 3 4\n"
+    },
+    {
+      "input": "5\n-1 5 3 4 0\n",
+      "output": "-1 0 3 4 5\n"
+    },
+    {
+      "input": "1\n7\n",
+      "output": "7\n"
+    },
+    {
+      "input": "0\n",
+      "output": "\n"
+    }
+  ]
+}

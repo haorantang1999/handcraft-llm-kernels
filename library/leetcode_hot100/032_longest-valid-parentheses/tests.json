@@ -1,0 +1,56 @@
+{
+  "core": [
+    {
+      "args": [
+        ""
+      ],
+      "expected": 0
+    },
+    {
+      "args": [
+        "(()"
+      ],
+      "expected": 2
+    },
+    {
+      "args": [
+        ")()())"
+      ],
+      "expected": 4
+    },
+    {
+      "args": [
+        "((()))"
+      ],
+      "expected": 6
+    },
+    {
+      "args": [
+        ")("
+      ],
+      "expected": 0
+    }
+  ],
+  "acm": [
+    {
+      "input": "(()\n",
+      "output": "2\n"
+    },
+    {
+      "input": ")()())\n",
+      "output": "4\n"
+    },
+    {
+      "input": "((()))\n",
+      "output": "6\n"
+    },
+    {
+      "input": "\n",
+      "output": "0\n"
+    },
+    {
+      "input": ")(\n",
+      "output": "0\n"
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+id: LC025
+number: 25
+slug: reverse-nodes-in-k-group
+title: K 个一组翻转链表
+difficulty: Hard
+topics:
+- 链表
+pattern: 链表
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/reverse-nodes-in-k-group/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#25
+freq:
+  rank: 5
+  value: 526
+  companies:
+  - 字节跳动
+  - 美团
+  - 腾讯
+  - 阿里巴巴
+  - 快手
+  - 虾皮
+  - 百度
+  - 微软
+core:
+  kind: function
+  className: Solution
+  method: reverseKGroup
+  params:
+  - name: head
+    type: list
+  - name: k
+    type: int
+  returns: list
+  mutates: -1
+compare: exact
+summary: 分组反转：哑节点 + 每 k 个一组定位组尾，反转该区间后接回；不足 k 个直接返回。时间 O(n) / 空间 O(1)。

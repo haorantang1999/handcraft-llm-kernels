@@ -1,0 +1,24 @@
+id: VLM080
+slug: high-res-input-handling
+title: 在 VLM 的应用中，如何处理高分辨率的输入图像？这会带来哪些计算和模型设计上的挑战？
+category: 综合面试
+section: §2 VLM 八股
+difficulty: Hard
+tags: [高分辨率, 切片, 可变分辨率, 多尺度, 位置编码]
+source:
+  repo: QiZishi/Autumn-Recruitment-Tutorials-for-LLM
+  path: tutorials/extra_doc/LLM & VLM & Agent 面试问题总结.md
+  license: MIT
+  commit: 8583d1f8fee9e5cd7403faee9e58ee21f163b62c
+  url: https://github.com/QiZishi/Autumn-Recruitment-Tutorials-for-LLM/blob/main/tutorials/extra_doc/LLM%20%26%20VLM%20%26%20Agent%20%E9%9D%A2%E8%AF%95%E9%97%AE%E9%A2%98%E6%80%BB%E7%BB%93.md
+key_points:
+  - 挑战一：计算量爆炸——224→448 边长翻倍、patch 数变 4 倍，而自注意力复杂度与序列长度平方成正比，计算量约变 16 倍；挑战二：位置编码失效，超过预训练 patch 数范围；挑战三：显存占用剧增
+  - 切片-编码-拼接：切成多个子图分别过视觉编码器再拼特征，简单有效、可复用低分辨率模型，但破坏全局结构，跨切片物体难理解（LLaVA-1.5 部分实现思路）
+  - 可变分辨率图块：保持 patch 数不变、动态调每个图块大小，序列长度固定但大图块丢局部细节，需要相应预训练/微调
+  - 多尺度特征融合：如 Swin 多层级特征 + FPN/Adapter 转成定长序列（Fuyu-8B、Monkey），保留细节兼顾全局，但视觉主干与适配器设计更复杂
+follow_ups:
+  - question: 为什么分辨率从 224 涨到 448，计算量约变成 16 倍？
+    answer: 边长变为 2 倍，patch 数量按边长平方变为 4 倍；而自注意力计算复杂度与序列长度（patch 数）的平方成正比，所以总计算量约变为 4²=16 倍，再叠加显存增长，标准 ViT 难以承受。
+  - question: 切片-编码-拼接方案的主要缺点是什么？
+    answer: 切片会破坏图像全局结构，模型难以理解跨越不同切片的物体；优点是简单有效、可以直接复用预训练好的低分辨率视觉编码器，因此工程上常与 token 压缩、多尺度特征等方法组合使用。
+related_items: [T1-03, T1-05, T1-02]

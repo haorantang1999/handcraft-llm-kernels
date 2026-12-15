@@ -1,0 +1,23 @@
+id: VLM015
+slug: vit-supervised-pretraining
+title: ViT 早期为什么一定要有监督预训练？
+category: 视觉编码器
+section: 二、编码器
+difficulty: Medium
+tags: [监督预训练, 数据规模, MAE, CLIP]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 早期没有别的办法拿到足够规模的标注：逐图人工标注成本高、规模上限明显（ViT 当年用 JFT-300M 这种内部数据集）
+  - 单图单类别标签信息量太低，模型学到的表示只够区分几千个类，对位置、纹理、物体关系刻画很弱，而检测分割恰恰需要这些
+  - 后来两条替代路线：MAE 走自监督重建（不需要标签）；CLIP 走图文对比（用现成的弱标注）
+follow_ups:
+  - question: 为什么「一张图只有一个类别标签」会限制表示质量？
+    answer: 类别标签只监督「这张图属于哪一类」，不约束位置、纹理、物体关系等细粒度信息；模型学到的表示只够区分几千个类别，对下游检测、分割所需的定位与局部结构刻画很弱。
+  - question: MAE 和 CLIP 分别如何绕开人工标注的瓶颈？
+    answer: MAE 走自监督：随机遮住大部分 patch，让编码器-解码器重建被遮像素，完全不需要标签；CLIP 走图文对比：直接利用网页上现成的图文对作为弱标注，把图像和文本拉进同一空间，也不需要人工类别标注。
+related_items: [T1-05, T1-07]

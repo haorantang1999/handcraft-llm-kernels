@@ -1,0 +1,24 @@
+id: VLM054
+slug: llava-architecture
+title: LLaVA 只有三段，凭什么有效？
+category: 基石模型
+section: 五、基石模型
+difficulty: Medium
+tags: [LLaVA, ViT, 投影器, LLM, 语言先验]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 数据流：图像经 ViT 编码得到视觉 token → 投影器映射到 LLM 嵌入维度 → 与文本 token 拼成一条序列 → 送进 LLM 自回归生成回答
+  - 有效的原因是把 LLM 放在核心：视觉部分只负责提供信息，推理、知识、对话能力全部复用 LLM 已有的语言先验；投影器力求简单，不做复杂视觉理解
+  - 训练只需教会模型「如何看」，不必重新教它「如何思考」，数据量需求比从头联合预训练低一到两个数量级
+  - 代价：视觉细节损失只能靠提高分辨率和减少压缩来补；LLM 的语言偏见也可能压过图像证据
+follow_ups:
+  - question: LLaVA 只有三段，为什么还能比从头联合预训练省这么多数据？
+    answer: 它把 LLM 放在核心：视觉编码器和 LLM 都已预训练好，投影器保持简单，训练只需教会模型「如何看」，不必重新教它「如何思考」；所以数据量需求比从头联合预训练低一到两个数量级。
+  - question: LLaVA 这种简单架构的代价是什么？
+    answer: 视觉细节的损失只能靠提高分辨率和减少压缩来补；同时 LLM 的语言先验太强，可能压过图像证据，出现看图即弃或凭语言偏见作答的情况，需要靠训练数据与对齐手段缓解。
+related_items: [T1-05, T1-06, T1-07]

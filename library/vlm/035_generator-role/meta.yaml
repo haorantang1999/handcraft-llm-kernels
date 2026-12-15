@@ -1,0 +1,24 @@
+id: VLM035
+slug: generator-role
+title: 生成器在整体架构里干什么？
+category: 生成与扩散
+section: 四、生成器
+difficulty: Easy
+tags: [生成器, 扩散, 声码器, 对称性]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 负责把 LLM 产出的语义表示还原成图像、音频、视频等非文本信号，是理解链路的反向通道
+  - 与编码器功能对称但不严格对称：编码器提语义、丢细节，生成器从语义重建细节，信息需求相反，所以很少直接复用同一个网络
+  - 能被 LLM 驱动的生成器有几类：扩散或流匹配（文生图/图生视频）、自回归图像 token 生成器、神经声码器（文生语音）
+  - 共同要求是接受一个语义条件向量并能稳定采样
+follow_ups:
+  - question: 为什么编码器和生成器功能对称，却很少复用同一个网络？
+    answer: 两者信息需求正好相反：编码器要从图像中提取语义、主动丢掉细节，生成器要从语义里重建细节、必须保留细节信息；目标相反导致表示要求冲突，所以实践中很少直接复用同一个网络。
+  - question: LLM 驱动的生成器需要满足哪些共同条件？
+    answer: 不管实现是扩散/流匹配、自回归图像 token 还是神经声码器，共同要求是能接受一个语义条件向量并稳定采样；区别在于不同模态与任务选不同生成器，理解链路和生成链路通常是两套结构。
+related_items: []

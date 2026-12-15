@@ -1,0 +1,24 @@
+id: VLM024
+slug: freeze-vision-encoder
+title: 编码器到底该不该冻结？
+category: 视觉编码器
+section: 二、编码器
+difficulty: Medium
+tags: [冻结, 领域偏移, 渐进解冻, 学习率]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 看图文数据规模和视觉分布是否领域内；冻结有三个好处：省显存、训练稳、语言能力不容易被冲坏
+  - 数据量小（百万级）或视觉分布与编码器预训练分布接近时，冻结是首选，LLaVA 早期和 BLIP-2 都是冻结路线
+  - 需要解冻的两种情况：领域偏移明显（医学、遥感、工业质检等编码器没见过的分布）；数据量足够大（千万级以上）时联合训练收益明显
+  - 实务折中：渐进解冻 + 编码器用小学习率，训练后期再解冻，避免一上来就破坏视觉表示
+follow_ups:
+  - question: 工业质检、医学影像这类场景为什么不能只冻结编码器？
+    answer: 这些领域的视觉分布是编码器预训练时没见过的，存在明显领域偏移；不解冻的话编码器输出的特征本身就是错的，映射器再怎么训也难以补救，所以需要解冻让视觉塔适配领域。
+  - question: 「渐进解冻 + 编码器小学习率」是为了解决什么问题？
+    answer: 一上来就大学习率解冻容易用视觉梯度破坏预训练好的视觉表示，也让训练不稳；渐进解冻配合小学习率，让视觉塔在训练后期逐步适配图文数据与 LLM 需求，兼顾稳定与效果。
+related_items: [T2-02, T1-05]

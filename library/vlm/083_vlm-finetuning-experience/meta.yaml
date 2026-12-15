@@ -1,0 +1,24 @@
+id: VLM083
+slug: vlm-finetuning-experience
+title: 有没有做过VLM相关方面的微调？什么模型？
+category: 综合面试
+section: §2 VLM 八股
+difficulty: Medium
+tags: [微调, LLaVA-1.5, LoRA, 工业质检, 数据标注]
+source:
+  repo: QiZishi/Autumn-Recruitment-Tutorials-for-LLM
+  path: tutorials/extra_doc/LLM & VLM & Agent 面试问题总结.md
+  license: MIT
+  commit: 8583d1f8fee9e5cd7403faee9e58ee21f163b62c
+  url: https://github.com/QiZishi/Autumn-Recruitment-Tutorials-for-LLM/blob/main/tutorials/extra_doc/LLM%20%26%20VLM%20%26%20Agent%20%E9%9D%A2%E8%AF%95%E9%97%AE%E9%A2%98%E6%80%BB%E7%BB%93.md
+key_points:
+  - 范例项目：工业视觉缺陷检测与分类的质检对话助手，选 LLaVA-1.5 7B，原因是架构成熟（ViT + 投影 + Vicuna）、通用视觉对话基础强、开源生态好
+  - 数据是最关键一步：构建小规模高质量视觉指令集，每条含缺陷产品图、模拟质检员的多样指令模板、精心撰写的标准答案
+  - 微调策略：LoRA 微调 LLM 部分；CLIP ViT 和连接器（MLP）保持冻结，认为基础视觉表示已足够，主要教 LLM 用领域术语描述视觉特征；单张 A100 训练几个 epoch
+  - 评估不只看文本相似度，更重人工评估回答的专业性、准确性与定位能力；最大挑战是高质量标注贵，几百条高质量领域指令即可显著提升，体现视觉指令微调对领域适配的关键作用
+follow_ups:
+  - question: 这个项目为什么冻结视觉编码器和连接器、只对 LLM 做 LoRA？
+    answer: 项目判断 LLaVA-1.5 的基础视觉表示能力已经足够，主要任务是教 LLM 如何用领域「黑话」（专业术语）描述这些视觉特征；因此冻结 CLIP ViT 和 MLP 连接器，只对 LLM 部分做 LoRA 参数高效微调，降低训练成本与过拟合风险。
+  - question: 这个项目的评估为什么不能只看文本相似度？
+    answer: 业务真正关心回答的专业性、准确性和定位能力是否符合质检要求；文本相似度高不代表缺陷判断正确或位置描述准确，所以源答案强调在文本指标之外必须做人工评估，逐项判断专业性、准确性和定位能力。
+related_items: [T2-02, T2-01]

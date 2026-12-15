@@ -1,0 +1,23 @@
+id: VLM041
+slug: make-generator-use-vision
+title: 怎么让生成模型真的用上视觉信息？
+category: 生成与扩散
+section: 四、生成器
+difficulty: Medium
+tags: [遮挡实验, Token级监督, 重建, 数据配比]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 最直接的诊断方法是遮挡实验：把图像换掉或遮住关键区域，看输出变不变；不变就说明模型根本没在用视觉信息，此时优先解决通路问题而不是知识问题
+  - 训练侧：加 token 级监督（不只用整句对齐）；在对比学习之外加重建或描述生成任务（重建逼模型保留细节、描述逼语义准确）；数据配比保留纯文本，避免多模态数据把语言空间挤变形
+  - 推理侧：采样时放大视觉条件权重，或对视觉 token 的注意力做显式增强
+follow_ups:
+  - question: 为什么遮挡实验能判断生成模型是否真的用上了视觉信息？
+    answer: 遮住关键区域或替换图像后，如果输出不变，说明模型没有依赖视觉证据、根本没用上图像；这时应优先解决信息通路问题（对齐与条件注入），而不是继续补知识或加数据。
+  - question: 训练侧怎样逼模型保留视觉细节？
+    answer: 除了整句对齐，可以加 token 级监督；在图对比学习之外增加重建任务（逼模型保留细节）和描述生成任务（逼语义准确）；同时在数据配比里保留纯文本，避免多模态数据把语言空间挤变形。
+related_items: [T1-06, T2-01]

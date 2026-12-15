@@ -1,0 +1,182 @@
+id: T3-04
+track: T3
+slug: speculative_decoding_rejection_sampler
+title: "投机采样（Speculative Decoding）无损接受/拒绝准则与残差重采样"
+difficulty: Hard
+time_limit_min: 30
+requires_grad: false
+requires_cuda: false
+
+signature: "def speculative_verify_step(draft_tokens: torch.Tensor, draft_probs: torch.Tensor, target_probs: torch.Tensor, uniform_rands: torch.Tensor, generator: Optional[torch.Generator] = None) -> list[int]"
+
+banned_calls: []
+
+core_formula: |
+  记号：草稿模型给出 K 个候选 token x_0..x_{K-1} 及其分布 p_draft[i, :]（shape [K, V]）；
+  大模型对前 K 个位置各算一次分布 p_target[i, :]，并额外给出第 K+1 个位置的分布
+  p_target[K, :]（target_probs 的 shape 是 [K+1, V]）。
+
+  逐位置接受/拒绝（Leviathan et al. 2023 / Chen et al. 2023 标准算法）：
+      a_i = min( 1, p_target[i, x_i] / p_draft[i, x_i] )        # 接受概率
+      u_i ~ Uniform[0, 1)                                       # 由入参 uniform_rands 显式给出
+      if u_i < a_i:  接受 x_i，继续看下一个位置
+      else:          首次拒绝 -> 从残差分布重采样替换该位置，并截断后续草稿：
+                        p_res = normalize( max(0, p_target[i] - p_draft[i]) )
+                        x'_i ~ p_res
+                        return [x_0, ..., x_{i-1}, x'_i]       # 长度 = i + 1
+  K 个草稿全部被接受（单步最多产出 K+1 个 Token）：
+      x_bonus ~ p_target[K]                                     # 从大模型第 K+1 个位置多采 1 个
+      return [x_0, ..., x_{K-1}, x_bonus]
+
+  无损性证明（逐位置边缘分布严格等于大模型分布）：
+      P(输出 = t) = min(p_draft[t], p_target[t]) + (1 - Σ_j min(p_draft[j], p_target[j])) · p_res[t]
+                  = min(p_draft[t], p_target[t]) + max(0, p_target[t] - p_draft[t])
+                  = p_target[t]
+  其中 Σ_j min(...) 恰好是接受概率，1 - Σ_j min(...) 是拒绝概率，残差
+  normalize(max(0, p_target - p_draft)) 把"被接受部分"的质量补齐。
+  因此最终序列分布与直接用 target 模型逐 token 解码完全一致 —— 这是无损加速而非近似采样。
+
+io_contract:
+  inputs:
+    - name: draft_tokens
+      shape: "[K]"
+      dtype: "torch.int64"
+      note: "草稿模型已经生成的 K 个候选 token id"
+    - name: draft_probs
+      shape: "[K, V]"
+      dtype: "float32 / float16"
+      note: "草稿模型在每个位置的 next-token 分布（行内和为 1；非连续张量必须支持）"
+    - name: target_probs
+      shape: "[K+1, V]"
+      dtype: "float32 / float16"
+      note: "前 K 行对应草稿的 K 个位置，最后一行 target_probs[K] 是第 K+1 个位置的分布（bonus token 用）"
+    - name: uniform_rands
+      shape: "[K]"
+      dtype: "float32"
+      note: "每个位置的接受判定随机数 u_i ∈ [0, 1]；显式传入以保证判题可复现。u_i < a_i 时接受"
+    - name: generator
+      shape: "标量"
+      dtype: "torch.Generator | None"
+      note: "残差重采样与 bonus 采样使用的 RNG；同 seed 同 probs 必须给出相同结果"
+  outputs:
+    - name: output_tokens
+      shape: "list[int]，长度 ∈ [1, K+1]"
+      dtype: "Python int 列表"
+      note: "全接受时为 K+1 个（含 bonus）；首次拒绝在位置 i 时为 i+1 个"
+
+roofline: |
+  投机采样不是单算子而是"解码调度"层面的加速，账本要按端到端 Token 吞吐算：
+  - 标准自回归解码：每个 Token 都要把 target 模型全部权重从 HBM/DRAM 读一遍；
+    Decode 是极度 Memory-bound（算术强度 ≈ 2 FLOP/byte），所以耗时 ≈ 权重字节 / 带宽。
+  - 投机采样一步：草稿模型自回归生成 K 个 Token（K 次 draft 前向）+ target 模型对
+    K+1 个位置做 1 次并行 verify（1 次 target 前向，batch=K+1，但仍是读一遍权重）+ 
+    1 次残差/bonus 采样（可忽略）。
+    若接受率 α，期望产出 E = (1 - α^{K+1}) / (1 - α) 个 Token。
+  数字例：7B target（FP16 权重 14 GB）+ 0.5B draft（1 GB），HBM 带宽 1 TB/s：
+    标准解码 1 Token ≈ 14 GB / 1 TB/s = 14 ms；
+    K=4 投机一步 ≈ 4·(1 GB/1 TB/s) + 14 GB/1 TB/s = 4 ms + 14 ms = 18 ms，
+    接受率 α=0.8 时期望产出 E=(1-0.8^5)/(1-0.8) = 3.36 个 Token，
+    平均 18/3.36 ≈ 5.4 ms/Token，约 2.6x 加速。
+  变慢的边界：α 很低（例如 < 0.3）或 draft 模型太大（draft 权重接近 target）时，
+  4·T_draft + T_target > T_target · E，投机就变成负优化；端侧还要叠加
+  K=4 draft 自回归无法并行、小模型的固定 kernel launch 开销占比更高等因素。
+
+edge_cases:
+  - "草稿模型 K 个 Token 全部被大模型接受时，必须额外从大模型第 K+1 个位置的分布 p_target[K] 中多采样 1 个 Bonus Token（单步最多产出 K+1 个 Token）"
+  - "首次发生拒绝在位置 i 时，必须从修正残差分布 normalize(max(0, p_target - p_draft)) 中重采样替换该位置并截断后续草稿（输出长度 = i+1）"
+  - "uniform_rands 边界：u_i = 0 时只要 p_target[i, x_i] > 0 就必须接受；u_i = 1 时（严格小于比较）必然拒绝"
+  - "残差分布的支撑集只能是 {j : p_target[i, j] > p_draft[i, j]}，采样结果不得落在 max(0, ...) 为 0 的 token 上"
+  - "非连续（transpose 得到）的 draft_probs / target_probs 必须支持"
+  - "requires_grad=False：输出是 Python 整数列表，不涉及 autograd；同 seed generator 结果必须可复现"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "拒绝后从原始 p_target[i] 重采样，而不是从残差分布 max(0, p_target - p_draft) 归一化后采样"
+    root_cause: |
+      首次拒绝分支里写成：
+          sampled = torch.multinomial(target_probs[i], num_samples=1, generator=generator)
+      即直接从大模型原始分布采样，漏掉了"先减去已经被接受的草稿概率再归一化"这一步。
+      残差分布 normalize(clamp_min(p_target - p_draft, 0)) 才是无损性的核心：
+      只有当输出 = min(p, q) + (1-Σmin)·normalize((p-q)⁺) 时才严格等于 p_target。
+      直接用 p_target 会让输出分布变成 p_target 的"平方偏置"版本（高概率 token 被重复
+      补偿），破坏无损采样定理；但它不报错、形状也合法，常规全接受路径完全正常，
+      只在"发生拒绝"的边界静默偏移。
+    symptom: "发生拒绝的位置重采样出的 token 与参考不同（分布偏离大模型真实分布），且该 token 可能落在残差概率为 0 的 token 上"
+    detection: "normal_mixed_path / degenerate_u_one_first_reject / noncontiguous_probs 等任意发生拒绝的用例，输出 list 元素不一致 → Gate 3 NUMERICAL_FAIL"
+
+  - variant: 2
+    file: buggy_2.py
+    title: "K 个草稿全部被接受时忘记追加从 p_target[K] 采样的 Bonus Token"
+    root_cause: |
+      speculative_verify_step 在 for 循环结束后直接 return output，漏掉了：
+          output.append(sample(target_probs[K]))
+      即没有利用大模型在第 K+1 个位置"白送"的那一次前向结果。前 K 个位置全部接受时
+      输出长度只有 K，而正确实现必须是 K+1；由于 list 长度不同，这是结构性契约错误，
+      但函数本身不抛异常，常规含拒绝的路径行为与参考完全一致。
+    symptom: "所有草稿都被接受时输出 K 个 token 而不是 K+1 个，少了一个 bonus token（吞吐上限被白白丢掉一个 Token/步）"
+    detection: "prime_all_accept_bonus / degenerate_u_zero_all_accept 等全接受用例，输出 list 长度 K != K+1 → Gate 2 SHAPE_ERROR"
+
+defense_qa:
+  - question: "投机采样在数学上能保证最终生成的 Token 概率分布与原大模型单独解码 100% 严格一致（无损加速）吗？请推导。"
+    answer: |
+      能，前提是严格按接受/拒绝公式实现。对每个位置，草稿以 p_draft 采样出 token x，
+      大模型以概率 a = min(1, p_target[x]/p_draft[x]) 接受它。于是
+      "该位置输出 x" 的总概率 =
+          P(草稿采到 x 且被接受) + P(被拒绝)·P(残差采样给出 x)
+        = p_draft[x]·min(1, p_target[x]/p_draft[x])
+          + (1 - Σ_j p_draft[j]·min(1, p_target[j]/p_draft[j])) · normalize((p_target - p_draft)⁺)[x]
+        = min(p_draft[x], p_target[x]) + max(0, p_target[x] - p_draft[x]) = p_target[x]。
+      注意 min(p_draft, p_target) 之和就是接受概率，因此 (1 - Σmin) = 拒绝概率，
+      残差分布正是把被拒绝的那部分概率质量按 p_target - min(p_draft, p_target) 重新分配。
+      由于每一步的输出分布都严格等于 p_target，整条序列的联合分布也与大模型自回归
+      解码严格一致 —— 它是无损加速，不是贪心近似。
+    calculation: |
+      设词表 V=2：p_draft = [0.9, 0.1]，p_target = [0.4, 0.6]，逐项核算：
+        接受质量 Σ_j min(p_draft[j], p_target[j]) = min(0.9,0.4) + min(0.1,0.6) = 0.4 + 0.1 = 0.5
+        => P(拒绝) = 1 - 0.5 = 0.5；
+        残差 = max(0, p_target - p_draft) = [max(0,0.4-0.9), max(0,0.6-0.1)] = [0, 0.5]
+        => 归一化 p_res = [0, 1]（拒绝时必然输出 token 1）。
+        P(输出 0) = min(0.9, 0.4) + 0.5·p_res[0] = 0.4 + 0 = 0.4 = p_target[0]；
+        P(输出 1) = min(0.1, 0.6) + 0.5·p_res[1] = 0.1 + 0.5 = 0.6 = p_target[1]。
+      两项精确等于 target 分布 —— 无损性成立。
+      （反例：bug 版本"拒绝后直接从 p_target 采样"：
+        P(输出 0) = 0.4 + 0.5·0.4 = 0.6 ≠ 0.4，P(输出 1) = 0.1 + 0.5·0.6 = 0.4 ≠ 0.6，
+        分布整体偏置到高概率 token 一侧，破坏无损性。）
+
+  - question: "端侧部署时，什么情况下投机采样反而会变慢？工程上如何选择 K、draft 模型大小与接受率阈值？"
+    answer: |
+      投机采样的加速比 ≈ 期望接受 Token 数 / 单步总耗时。单步耗时的主体是
+      target 一次并行 verify（近似 1 次 decode 的权重读取）+ K 次串行 draft 前向。
+      因此以下情况会负优化：
+      (1) 接受率 α 太低：期望接受长度 E=(1-α^{K+1})/(1-α) 塌缩到接近 1，
+          target verify 的开销就白花了；
+      (2) draft 模型太大（draft 权重接近 target 的百分比高）：K 次 draft 前向的
+          累加延迟超过 target 一次 decode；
+      (3) 端侧 K 次 draft 是串行自回归（不能并行），小模型 kernel launch / 调度
+          固定开销占比更高，长上下文时 verify 的 attention 成本也会上升。
+      工程上通常：draft 取 target 的 1/10~1/20 大小（如 7B 配 0.5B），K 取 3~5，
+      在线统计近窗接受率，α 低于阈值（例如 < 0.5）时动态退化为普通解码。
+    calculation: |
+      7B target FP16 权重 14 GB，0.5B draft 权重 1 GB，带宽 1 TB/s：
+        标准解码 1 Token = 14 ms。
+        K=4 一步 = 4·1ms(draft) + 14ms(verify) = 18 ms。
+        α=0.8: E=(1-0.8^5)/(1-0.8)=3.3616 -> 18/3.3616 = 5.35 ms/Token -> 2.6x；
+        α=0.5: E=(1-0.5^5)/(1-0.5)=1.9375 -> 18/1.9375 = 9.29 ms/Token -> 1.5x；
+        α=0.2: E=(1-0.2^5)/(1-0.2)=1.2496 -> 18/1.2496 = 14.4 ms/Token -> 0.97x（已经负优化）。
+        若 draft 放大到 2B（4 ms/次）：K=4 一步 = 16+14 = 30 ms，α=0.8 时 30/3.36 = 8.9 ms/Token，
+        加速比掉到 1.57x。结论：draft 必须显著小于 target、且接受率足够高才划算。
+
+  - question: "为什么必须把 uniform_rands（均匀随机数）作为显式入参传进来，而不是在函数内部自己 torch.rand？"
+    answer: |
+      这是判题可复现性与工程可测试性的共同要求。接受/拒绝判定依赖随机数，如果函数内部
+      自己采样，同一个实现两次调用、候选与参考两侧就无法逐位对齐，判题会变成概率性的
+      （偶发通过/失败）；调试时也无法复现线上某次拒绝的具体路径。
+      工业实现里（vLLM / TensorRT-LLM）会把 RNG 状态（Philox/curand state）显式管理，
+      保证 batch 内每个请求的采样流可复现、可重放；把 u 作为入参则让算法变成
+      "纯函数 + 注入随机源"，方便单测覆盖接受/拒绝/边界三类确定性路径。
+      本题只把多 token 的残差重采样与 bonus 采样交给 generator，接受判定完全由
+      uniform_rands 决定，因此同 seed generator 下结果完全确定。
+
+mock_fit: ["T2", "T3"]
+tags: ["speculative-decoding", "sampling", "rejection-sampling", "memory-bound", "edge-deployment"]

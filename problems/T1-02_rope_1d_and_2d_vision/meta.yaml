@@ -1,0 +1,169 @@
+id: T1-02
+track: T1
+slug: rope_1d_and_2d_vision
+title: 1D 文本 RoPE 与 2D 动态分辨率视觉 RoPE
+difficulty: Medium
+time_limit_min: 30
+requires_grad: true
+requires_cuda: false
+
+signature: "def apply_2d_rope(q: torch.Tensor, k: torch.Tensor, grid_hw: tuple[int, int], base: float = 10000.0) -> tuple[torch.Tensor, torch.Tensor]"
+
+banned_calls: []
+
+core_formula: |
+  # 1) 频率表：与标准 1D RoPE 完全一致，长度 = head_dim / 2
+  inv_freq[j] = base ** (-2j / D),        j = 0, 1, ..., D/2 - 1
+  # 2) 2D：把这张频率表切成两段，分别供奉给两个视觉轴（M-RoPE section 思想）
+  freq_H = inv_freq[0 : D/4]              # 高频段 -> H 坐标
+  freq_W = inv_freq[D/4 : D/2]            # 低频段 -> W 坐标
+  # 3) 视觉 Token 按行主序 (h, w) 展平：s = h * W + w
+  h = s // W,   w = s % W,   s = 0 .. H*W-1（H, W 可以是非正方形，如 13 x 19）
+  # 4) head_dim 前半部分只由 H 驱动、后半部分只由 W 驱动，各自独立旋转
+  angle_H[j] = h * freq_H[j]
+  angle_W[j] = w * freq_W[j]
+  q_H' = q_H * cos(angle_H) + rotate_half(q_H) * sin(angle_H)
+  q_W' = q_W * cos(angle_W) + rotate_half(q_W) * sin(angle_W)
+  q'   = concat(q_H', q_W')               # 前 D/2 通道 <-> H，后 D/2 通道 <-> W
+  rotate_half(x) = cat(-x[..., d/2:], x[..., :d/2])   # 轴内配对 j <-> j + d/2
+  k 用完全相同的规则独立旋转；q 的 head 数 H_q 与 k 的 head 数 H_kv 可以不等（GQA）。
+
+io_contract:
+  inputs:
+    - name: q
+      shape: "[B, H_q, S, D]，S = H * W"
+      dtype: "float32 / float16 / bfloat16"
+      note: "必须支持非连续（transpose 后）张量；D 必须是 4 的倍数"
+    - name: k
+      shape: "[B, H_kv, S, D]（H_kv 可以与 H_q 不同，GQA 场景）"
+      dtype: "与 q 相同"
+      note: "序列位置与 q 逐点对齐（同一个 (h, w) 网格）"
+    - name: grid_hw
+      shape: "tuple[int, int] = (H, W)"
+      dtype: "int"
+      note: "视觉特征图高宽，H*W 必须等于 S；非正方形（13x19）必须正确"
+    - name: base
+      shape: "标量"
+      dtype: "float"
+      note: "RoPE 频率底数，默认 10000.0"
+  outputs:
+    - name: q_rot, k_rot
+      shape: "与输入 q / k 完全一致"
+      dtype: "与输入 dtype 严格一致（混合精度输入不得返回 float32）"
+
+roofline: |
+  RoPE 是纯 elementwise + 通道拼接算子：每个元素约 6 FLOPs（2 次乘、1 次加、
+  1 次取负、1 次 cat 拷贝），但每个元素都要至少读一次、写一次 HBM，
+  算术强度 ≈ 6 FLOP / 8 Byte ≈ 0.75 FLOP/Byte，远低于 GPU 的 ~80 FLOP/Byte
+  拐点，因此是彻底的 Memory-bound：耗时 ≈ 2 · (D_q + D_k) 字节 / HBM 带宽。
+  具体数字：一个 7B 级 VLM 的视觉塔有 16384 个视觉 token、head_dim=128、
+  32 层、q/k 各一份 FP16 —— 单层 q+k 的读写量 ≈ 3 × 2 × 16384 × 128 × 2 Byte
+  ≈ 25 MB，32 层 ≈ 0.8 GB；在 3.35 TB/s 的 H100 上理论下限约 0.24 ms。
+  也就是说 RoPE 本身几乎不花算力，但它是每个 Attention 层都绕不开的带宽税；
+  2D RoPE 若为了"省事"把 H/W 频率做成 [S, 2, D/2] 再 gather，会额外引入
+  非合并访存，实测能拖慢 1.5~2 倍 —— 这就是本题要求 cos/sin 一次性广播的原因。
+
+edge_cases:
+  - "非正方形特征图如 H=13, W=19：位置必须按 s = h * W + w 行主序展开，不得用 H 取模"
+  - "q 和 k 的 head 数不相等（GQA 场景 H_q=8, H_kv=2）：两路独立旋转，head 维度互不干扰"
+  - "rotate_half 正负号与通道切分对齐：head_dim 前半段给 H、后半段给 W，每段内部再 rotate_half"
+  - "S=1（grid_hw=(1,1)）：位置角全为 0，输出必须逐位等于输入（cos=1, sin=0）"
+  - "纯文本 1D 序列 grid_hw=(1, S)：H 坐标恒为 0，前 D/2 通道必须保持恒等"
+  - "非连续（transpose 后）的 q/k 输入必须支持，不得依赖 .view()"
+  - "float16/bfloat16 输入时 cos/sin 与乘加在 float32 中完成，输出 dtype 还原为输入 dtype"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "H/W 频率直接相加：没有把 head_dim 切成两个独立旋转的子空间"
+    root_cause: |
+      buggy_1 先用 inv_freq 构造出整张频率表，然后把 H 与 W 两个坐标直接相加：
+          combined = pos_h + pos_w
+          angle    = combined[:, None] * inv_freq[None, :]     # [S, D/2]
+          cos/sin  = cat([cos, cos], -1) / cat([sin, sin], -1) # [S, D]
+      再用标准 1D RoPE 的 rotate_half 语义旋转整个 head_dim。
+      数学上这等价于把两个正交空间轴压缩成一个标量相位 h + w：
+      通道 j 的旋转角变成 (h + w) * freq[j]，而不是"H 半区用 h、W 半区用 w 各自旋转"。
+      代码形状完全合法、不会报错，grid_hw=(1,1)（位置全 0）时甚至逐位正确，
+      但任何非平凡网格上 H/W 的相位都会互相污染，视觉 token 的相对位置信息被破坏。
+    symptom: "非正方形/正方形网格的 q_rot、k_rot 都与参考实现数值不符；S=1 时却完全正确"
+    detection: "Gate 3：normal_8x8_gqa / prime_13x19 前向数值超差 → NUMERICAL_FAIL"
+  - variant: 2
+    file: buggy_2.py
+    title: "频率幂指数步长写错：arange(0, D) 而非 arange(0, D, 2)"
+    root_cause: |
+      buggy_2 的频率表写成
+          exponent = torch.arange(0, head_dim) / head_dim          # 步长 1，长度 D
+          inv_freq = base ** (-exponent)                           # 长度 D
+      然后才把 inv_freq 切成 H/W 两段。正确写法是 arange(0, head_dim, 2) / head_dim
+      （长度 D/2，指数 2j/D）。写错之后取到的前 D/2 个指数是 j/D 而不是 2j/D：
+      每个通道的旋转频率被整体压到"更慢衰减"的错误频段上，波长约为正确值的 2 倍，
+      长序列上相位误差随位置线性累积。形状、dtype 全部正确，S=1 时角度为 0 也正确。
+    symptom: "序列越长误差越大；位置 0 附近几乎无差异，坏点集中在中高频通道"
+    detection: "Gate 3：prime_13x19 / noncontiguous_view 前向数值超差 → NUMERICAL_FAIL"
+
+defense_qa:
+  - question: "在 Qwen2-VL / M-RoPE 这类原生动态分辨率 VLM 中，2D/3D RoPE 如何保证拼接文本 Token 后位置索引平滑过渡？"
+    answer: |
+      M-RoPE 为 (t, h, w) 三个轴各准备一份 position_ids，频率表仍然只构造一次
+      inv_freq[j] = base^(-2j/D)，然后按 section（例如 [16, 24, 24] 个频率通道）
+      把频率通道分给三个轴：某个通道只吃对应的位置索引。视觉 token 的 (h, w)
+      来自 patch 网格的行主序编号，文本 token 则把 (t, h, w) 三个位置都设为同一个
+      文本绝对位置 p。这样文本 token 的三个 section 频率完全相同、合起来退化为
+      标准 1D RoPE，而视觉 token 的两个空间轴各管各的通道、互不串味。
+      拼接发生在序列维（cat tokens），位置索引由多模态 token 的类型决定：
+      文本位置从视觉 token 的最大位置之后继续递增，因此文本与图像交界处
+      位置是连续的整数，不存在"跳变"或从头计数的问题。工程上还要注意
+      视觉 token 的 grid 是动态的（H*W 随分辨率变化），但频率表与 base 固定，
+      所以同一套权重可以吃任意分辨率；放大分辨率时不需要重训。
+    calculation: |
+      Qwen2-VL-7B：head_dim=128，所以 inv_freq 有 64 个频率通道。
+      M-RoPE section 设为 [16, 24, 24]：t 轴 16 个、h 轴 24 个、w 轴 24 个；
+      实现上再把每段 cos/sin 复制成 2 份（rotate_half 配对），即 [32, 48, 48] = 128。
+      最高频通道（j=0）波长为 2π ≈ 6.28 个 token，最低频通道 j=63 的波长
+      2π · 10000^(126/128) ≈ 6.28 × 8920 ≈ 56000 个 token。
+      因此位置 0 与位置 100 只差 100/6.28 ≈ 16 个完整周期（高频分得清），
+      位置 8000 与 8100 只差 100/56000 ≈ 0.0018 个周期（低频几乎不变），
+      高低频共同编码"绝对位置 + 局部顺序"，这就是 RoPE 能外推的原因。
+  - question: "为什么 2D RoPE 必须把 head_dim 切成两个独立旋转的子空间，而不能把 H/W 频率相加？相加会破坏什么？"
+    answer: |
+      旋转位置编码的信息量来自"多个不同频率的相位组合"：每个通道是一把
+      不同波长的尺子，不同尺度的相对位移会在不同通道上呈现不同的相位差。
+      若把 h 与 w 先加成标量 (h + w)，则 h=1,w=0 与 h=0,w=1 得到完全相同的
+      所有通道相位 —— 模型无法区分"向下走一格"和"向右走一格"，
+      二维空间的各向异性被彻底抹平（除非网格恰好一维）。切成两个子空间后，
+      H 半区只携带行坐标、W 半区只携带列坐标：两个方向的位移在正交的通道组上
+      独立表现为相位差，注意力既能知道相对行偏移也能知道相对列偏移。
+      代价是每个轴可用的频率通道只剩 D/4 对，低频端的最大波长变短
+      （高频段给 H、低频段给 W 是 Qwen2-VL 的选择，也可以两轴各自重复
+      整套频率，但那样 H/W 会共用一个通道、无法再谈"独立"）。
+    calculation: |
+      以 head_dim=128 为例：正确切分时 H 轴拿到 16 个频率对（inv_freq[0:32] 按
+      复制规则算 32 个通道），W 轴拿到另外 16 对。H 轴最高频波长约 6.28 token，
+      最低频波长 = 2π · 10000^(30/128) ≈ 6.28 × 8.4 ≈ 53 token，
+      因此 13x19 网格里 0..12 的行偏移能被 5 个以上通道清晰分辨。
+      若采用"频率相加"，位置 (h,w) 与 (w,h) 的 64 个相位完全相等，
+      信息论上 2D 位置被折叠成 1D 的 h+w（只有 2·max(H,W) 种取值），
+      对 13x19=247 个视觉 token 来说等价于把 247 个位置压到 32 个桶，
+      空间定位精度直接崩溃。
+  - question: "RoPE 的 base 从 10000 调到 500000（长上下文外推）时，对 2D 视觉 RoPE 有什么影响？"
+    answer: |
+      base 决定频率分布：inv_freq[j] = base^(-2j/D)。base 变大时所有频率的
+      指数变小、频率变高（波长变长），即"低频尺子变长"：相同位置差在更多通道上
+      只产生很小的相位差，模型对远处位置的区分能力更平滑，编码 128K 上下文时
+      不会出现训练分布外的相位折叠。视觉侧的好处是动态分辨率下大网格
+      （例如 64x64=4096 个视觉 token）的行列坐标也被压进训练见过的相位范围；
+      坏处是高频通道的绝对定位精度下降（相邻 token 的相位差变小），
+      小分辨率、密集网格的局部结构会变糊。因此工业界通常配合
+      "位置缩放（position interpolation）+ 分段频率（YaRN）"使用，
+      而不是简单粗暴地只改 base。
+    calculation: |
+      以 head_dim=128、base=10000 为例，j=0 通道波长为 2π ≈ 6.28，j=63 通道
+      波长 2π·10000^(126/128) ≈ 56000。换成 base=500000 后
+      j=63 通道波长 = 2π·500000^(126/128) ≈ 6.28 × 3.6e5 ≈ 2.3e6，
+      即最慢通道需要 230 万个 token 才转一圈 —— 在 128K 上下文里相位只走了
+      0.056 圈，位置信息几乎全部靠高频通道承担；这也是 YaRN 要给不同频段
+      做不同 scale 的原因（高频通道少缩放、低频通道多缩放）。
+
+mock_fit: ["T1"]
+tags: ["rope", "positional-encoding", "vlm", "2d-rope", "m-rope", "gqa"]

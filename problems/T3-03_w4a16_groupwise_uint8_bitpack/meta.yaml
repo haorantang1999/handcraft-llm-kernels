@@ -1,0 +1,185 @@
+id: T3-03
+track: T3
+slug: w4a16_groupwise_uint8_bitpack
+title: "端侧核心：W4A16 Group-wise 量化与 uint8 双 Int4 位运算打包/解包"
+difficulty: Hard
+time_limit_min: 30
+requires_grad: false
+requires_cuda: false
+
+signature: "def pack_int4_weights(weight: torch.Tensor, group_size: int = 32) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]; def unpack_and_dequant_int4(packed_qweight: torch.Tensor, scales: torch.Tensor, zeros: torch.Tensor, group_size: int = 32) -> torch.Tensor"
+
+banned_calls:
+  - bitsandbytes
+  - auto_gptq
+  - awq
+
+core_formula: |
+  无符号 Int4 值域：qmin = 0, qmax = 15（4 bit 只能表示 16 个离散电平）
+
+  Group-wise 非对称量化（沿 K 维切分，每 group_size 个权重共享一组参数）：
+      scale_g = max( (max(W_g) - min(W_g)) / 15 , eps )          # eps 防全 0 group 除零
+      zero_g  = clamp( round( -min(W_g) / scale_g ), 0, 15 )      # 整数 zero-point
+      q       = clamp( round( W_g / scale_g ) + zero_g, 0, 15 )   # ∈ {0,1,...,15}
+      反量化   W̃_g = (q - zero_g) * scale_g
+  其中 group 索引 g = k // group_size；min(W_g) 映射到 q=0，max(W_g) 映射到 q=15。
+
+  双 Int4 打包（K 必须为偶数；相邻的两个量化值共用一个 torch.uint8 字节）：
+      偶数下标 k = 2j      -> 低 4 位
+      奇数下标 k = 2j + 1  -> 高 4 位
+      packed[:, j] = (q[:, 2j] & 0x0F) | ( (q[:, 2j+1] & 0x0F) << 4 )
+
+  解包：
+      q_even = packed & 0x0F          # 低 4 位
+      q_odd  = (packed >> 4) & 0x0F   # 高 4 位；& 0x0F 不可省（有符号类型算术右移会补符号位）
+
+  显存账本：N·K 个 4-bit 码字 -> N·K/2 个 uint8 = 恰好 N·K/2 字节，
+  相比 N·K 个 int8 严格减半，相比 FP16 权重是 4 倍压缩（外加上 per-group 的
+  scale/zero 两张小表：每组 4B(scale) + 1B(zero)）。
+
+io_contract:
+  inputs:
+    - name: weight
+      shape: "[N, K]，K 必须能被 2 与 group_size 整除"
+      dtype: "float32 / float16（bfloat16 亦可），非连续张量必须支持"
+      note: "沿 K 维每 group_size 个元素共享一组 scale/zero"
+    - name: group_size
+      shape: "标量 int，默认 32"
+      dtype: "int"
+      note: "端侧常见 32 / 64 / 128"
+  outputs:
+    - name: packed_qweight
+      shape: "[N, K // 2]"
+      dtype: "torch.uint8"
+      note: "相邻两个 Int4 打包进一个字节，元素个数恰好是 weight.numel() // 2"
+    - name: scales
+      shape: "[N, K // group_size]"
+      dtype: "torch.float32"
+      note: "每个 group 一个正 scale（全 0 group 用 eps 兜底，不得为 0/NaN）"
+    - name: zeros
+      shape: "[N, K // group_size]"
+      dtype: "torch.int8"
+      note: "每个 group 一个整数 zero-point，合法值域 [0, 15]"
+    - name: dequant
+      shape: "[N, K]"
+      dtype: "torch.float32"
+      note: "unpack 反量化结果，与原 FP32/FP16 权重的误差不超过 0.5~1 个量化步长"
+
+roofline: |
+  W4A16 的 Decode 阶段（Batch=1，GEMV）是典型 Memory-bound，而不是 Compute-bound：
+  计算前仍要把 Int4 解包反量化成 FP16 再送 tensor core 做乘加，算力并没有省，
+  省的是"每个权重字节数"。
+  数字例：N=K=4096 的线性层，FP16 权重 = 4096·4096·2B = 33.55 MB；
+  W4 权重 = 4096·4096/2 B = 8.39 MB，外加 group_size=32 时
+  scale+zero = 4096·(4096/32)·(4B+1B) = 2.62 MB，总计 11.0 MB。
+  即每生成 1 个 Token 需要从 HBM/DRAM 读的权重字节从 33.55 MB 降到 11.0 MB（≈3.05x）。
+  以端侧 UFS/LPDDR5 ~50 GB/s 有效带宽估算：FP16 层耗时 ≈ 0.67 ms，W4 层耗时 ≈ 0.22 ms，
+  这就是"没有 Int4 算力单元也能快 2.5~3 倍"的根源：$\text{time} \approx \text{bytes} / \text{bandwidth}$。
+  算力账：GEMV 的 FLOPs = 2NK ≈ 33.6 MFLOP，算术强度 = 2 / 2B ≈ 1 FLOP/byte（FP16），
+  远低于任何 GPU/NPU 的拐点（~50 FLOP/byte），所以瓶颈必然在带宽。
+  代价：per-group scale/zero 表带来额外访存与解包指令开销，group_size 越小
+  精度越高但额外字节越多（group_size=32 时 overhead ≈ 15%），需要端侧实测权衡。
+
+edge_cases:
+  - "非对称量化到无符号 [0, 15]：group 内最小值映射到 q=0、最大值映射到 q=15，反量化误差 ≤ 1 个量化步长"
+  - "将相邻两个 4-bit 整数通过按位左移 `<< 4` 与按位或 `|` 紧凑打包进同一个 torch.uint8 字节（显存体积严格减半：packed.numel() == weight.numel() // 2）"
+  - "解包时用 `& 0x0F` 与 `>> 4` 还原并与 FP16 原始权重核验误差上限（高 4 位必须再 & 0x0F 防符号扩展）"
+  - "K 不能被 32 整除但必须能被 2 与 group_size 整除（如 K=48, group_size=16），group 索引 k // group_size 不得错位"
+  - "全 0 权重：scale 必须用 eps 兜底，q=0、zero=0、反量化结果为 0，全程不得出现 NaN/Inf"
+  - "值域极值 ±8：round/clamp 之后 q 必须仍落在 [0, 15] 内，反量化误差不得超过 1 个量化步长"
+  - "非连续（transpose 得到）权重输入必须支持，不得依赖 .view()"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "解包高 4 位忘记 & 0x0F：有符号 int8 算术右移把 0x8~0xF 污染成负数"
+    root_cause: |
+      unpack_and_dequant_int4 里先把 packed_qweight 转成 torch.int8 再右移 4 位：
+          high = (packed.to(torch.int8) >> 4).to(torch.float32)
+      torch.int8 的 >> 是算术右移（最高位补符号位），而 torch.uint8 字节 >= 0x80
+      （即高 4 位 >= 0x8）转成 int8 后是负数，算术右移会继续补 1 而不是得到 0..15。
+      例如 packed=0xC8 -> int8=-56 -> -56>>4 = -4，真实高 4 位应为 0xC = 12。
+      缺少 & 0x0F 掩码时，所有奇数下标（高 4 位）的量化码被静默解释成负数，
+      反量化结果整体出现与 16 个量化步长成比例的偏移；pack/scales/zeros 全部正确，
+      只有 dequant 出错，且代码完全不会抛异常。
+    symptom: "所有奇数下标元素的反量化值出现约 -16 个量化步长的系统性偏移（高 4 位 >= 8 时），偶数下标完全正确"
+    detection: "normal_aligned / prime_fp16_nonaligned / degenerate_extreme_range 等任意包含高 4 位 >= 8 的用例，dequant 与参考实现不一致 → Gate 3 NUMERICAL_FAIL"
+
+  - variant: 2
+    file: buggy_2.py
+    title: "zero-point 未 round / 未 clamp(0, 15)：直接截断成 int8 导致量化码整体错位"
+    root_cause: |
+      pack_int4_weights 里把浮点 zero-point 直接截断成整数：
+          zeros = (-w_min / scale).to(torch.int8)
+      缺少两件事：(1) torch.round 四舍五入；(2) clamp(0, 15) 保证 zero-point 落在
+      无符号 Int4 的表示域内。向零截断与四舍五入在大量 group 上相差 1，
+      于是返回的 zeros 与参考差 1，且 q = round(w/scale) + zeros 整体差 1，
+      packed 字节随之全部错位。
+      对"单符号 group"（全正或全负权重）更致命：理论 zero-point 会跑到 [0, 15]
+      之外（全正时 < 0，全负时 > 15），不 clamp 会让 q 大范围撞上 0/15 饱和边界，
+      反量化后出现整段直流偏移（DC offset）。代码不报错，只是结果静默偏移。
+    symptom: "zeros 与参考相差 1（截断 vs 四舍五入），packed 字节整体错位；同号 group 反量化出现大幅直流偏移"
+    detection: "normal_aligned / degenerate_extreme_range 的 zeros+packed+dequant 与参考不一致 → Gate 3 NUMERICAL_FAIL"
+
+defense_qa:
+  - question: "在手机 NPU / 端侧芯片或单批次推理（Batch=1）下，W4A16 并没有用 Int4 算力单元（计算前仍反量化回 FP16 乘加），那它凭什么还能比 FP16 模型推理快 2.5~3 倍？"
+    answer: |
+      Decode 阶段的 GEMV 是纯粹的 Memory-bound：每个权重只参与 1 次乘加，
+      算术强度 ≈ 2 FLOP / 2 byte = 1 FLOP/byte，远低于任何芯片的 Compute/Memory
+      拐点。此时延迟由"每生成一个 Token 需要读完多少权重字节"决定，而不是 FLOPs。
+      W4A16 把权重存储从 16 bit 压到 4 bit，权重体积缩到 1/4，再叠加 per-group
+      scale/zero 的小表开销（约 10~15%），净收益仍有 ~3x 的带宽节省。
+      再加上 4-bit 权重能塞进更大的片上 SRAM / 减少 CPU-NPU 之间的 DMA 拷贝，
+      端侧 token/s 提升通常落在 2.5~3 倍区间。
+    calculation: |
+      以 N=K=4096 的一层为例（FP16 权重 33.55 MB）：
+        W4 权重 = 4096·4096/2 = 8.39 MB；
+        group_size=32 的 scale+zero = 4096·128·(4B+1B) = 2.62 MB；
+        总计 11.01 MB，压缩比 33.55/11.01 ≈ 3.05x。
+      LPDDR5 有效带宽按 50 GB/s 计：FP16 读权重下限 33.55MB/50GB/s ≈ 0.67 ms，
+      W4 下限 11.01MB/50GB/s ≈ 0.22 ms。即使解包/反量化的指令开销吃掉 20%，
+      端到端仍有约 2.5x 加速。若换成 group_size=128：额外表变为 4096·32·5B = 0.65 MB，
+      总计 9.04 MB（压缩比 3.71x，但量化精度下降）。
+
+  - question: "Group-wise 量化里 group_size 取 32 和取 128 有什么权衡？为什么端侧几乎都选 32 或 64 而不是 per-tensor？"
+    answer: |
+      group_size 决定"多少个权重共享一组 scale/zero"。group 越小，权重分布越容易
+      在一个小组内近似均匀/对称，量化误差与 outlier 的影响被局部化，精度越高；
+      但 per-group 参数表（scale + zero）也会线性增加，且反量化 kernel 需要更频繁
+      地查表、更细粒度的寄存器重排。per-tensor 完全无法处理通道间差异极大的权重
+      （一个大 outlier 会把所有小权重压到 0），精度灾难；group_size=32/64 是
+      精度、额外访存、kernel 复杂度三者的工业折中（GPTQ/AWQ/bnb 默认均为 32 或 128）。
+    calculation: |
+      K=4096, N=4096 的权重（8.39 MB packed int4）：
+        group_size=32  -> 组数 4096/32=128/行，scale 4096·128·4B=2.10 MB，
+                          zero 4096·128·1B=0.52 MB，额外 2.62 MB（+31% 相对 packed）；
+        group_size=128 -> 组数 32/行，额外 0.65 MB（+7.8%）；
+        per-tensor     -> 额外 ~20 KB（可忽略），但精度最差。
+      再算一个 7B 模型的端侧权重总量：7e9 权重 · 0.5 B = 3.5 GB packed，
+      group_size=32 的额外表 ≈ 7e9/32·5B = 1.09 GB（+31%），
+      group_size=64 则约 0.55 GB（+16%）——这就是端侧在"显存刚好不够"时
+      会从 32 退到 64/128 的原因。
+
+  - question: "为什么非对称（asymmetric）4-bit 量化必须存 zero-point？什么时候它会退化、工程上怎么兜底？"
+    answer: |
+      4-bit 只有 16 个电平。对称量化把 0 强制放在某个电平上，值域被约束成
+      [-s·7, s·7]，对分布不对称（如 ReLU 后全正、或带强偏置的权重）会浪费一半
+      动态范围；非对称量化用 min/max 把 [min, max] 线性映射到 [0, 15]，
+      zero-point 记录 min 对应的整数偏移，反量化 (q - zero)·scale 才能还原真实零点。
+      但 unsigned Int4 的 zero-point 必须落在 [0, 15]；当整个 group 同号时，
+      理论 zero-point 会越界（全正 < 0、全负 > 15），此时只能 clamp 到边界，
+      量化结果在另一端饱和——这是无符号 4-bit 对同号 group 的固有缺陷，
+      工业上通过 group_size 足够小 + 权重分布本身跨零来规避，或在 outlier 通道
+      上保留 FP16（混合精度/敏感层不量化）兜底。
+    calculation: |
+      设 group 值域 [min, max]，scale = (max-min)/15，zero = round(-min/scale)。
+      例 1（跨零）：min=-1, max=1 -> scale=2/15=0.1333，zero=round(7.5)=8 ∈ [0,15]，
+           q(-1)=0、q(0)=8、q(1)=15，反量化误差 ≤ 0.5·scale ≈ 0.067。
+      例 2（全正）：min=1, max=2 -> scale=1/15=0.0667，zero=round(-15)=-15 < 0，
+           clamp 后 zero=0，q = round(w/scale) ∈ [15, 30] -> clamp 15，
+           整个 group 反量化成同一个值 (15-0)·0.0667 = 1.0，误差最大到 1.0。
+      例 3（全负）：min=-2, max=-1 -> zero=round(30)=30 > 15，clamp 后 zero=15，
+           同样整组饱和。可见同号 group 的误差上界不再是 0.5 LSB，而可能是整个值域。
+
+mock_fit: ["T3", "T4"]
+tags: ["quantization", "int4", "bitpack", "memory-bound", "edge-deployment"]

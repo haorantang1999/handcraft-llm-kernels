@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>学习中心 · handcraft-llm-kernels</title>
+<meta name="description" content="handcraft-llm-kernels 学习中心：教学讲义、题解精讲、VLM 面试题、专题讲义、答疑与 Hot 100 题库练习。">
+<!-- 零构建、无 CDN、无外部字体：样式与脚本全部同源离线资源 -->
+<link rel="stylesheet" href="/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="/static/learn.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%F0%9F%93%9A%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+
+<header class="topbar" id="topbar">
+  <button type="button" class="icon-btn sidebar-toggle" id="btnSidebar" title="展开 / 收起左侧导航" aria-label="展开或收起左侧导航" aria-controls="sidebar" aria-expanded="false">☰</button>
+
+  <a class="brand" href="/learn" id="brandLink" title="学习中心首页">
+    <span class="brand-mark" aria-hidden="true">📚</span>
+    <span class="brand-text">
+      <span class="brand-title">学习中心 · handcraft-llm-kernels</span>
+      <span class="brand-sub">教学讲义 · 题解精讲 · 答疑 · 题库练习</span>
+    </span>
+  </a>
+
+  <div class="global-search" role="search">
+    <span class="search-icon" aria-hidden="true">🔍</span>
+    <input type="search" id="globalSearch" placeholder="全局搜索：题目 / 标签 / 摘要" autocomplete="off" spellcheck="false" aria-label="全局搜索">
+    <button type="button" class="search-clear" id="globalSearchClear" hidden aria-label="清空搜索">✕</button>
+  </div>
+
+  <div class="top-stats" id="topStats" aria-label="学习统计"></div>
+
+  <a class="btn btn-ghost back-btn" href="/" id="backToBoard" title="返回白板手撕刷题台">← <span class="back-text">返回白板</span></a>
+</header>
+
+<div class="learn-layout" id="learnLayout">
+  <aside class="sidebar" id="sidebar" aria-label="学习中心导航">
+    <div class="side-tabs" role="tablist" aria-label="学习中心视图">
+      <button type="button" class="side-tab is-active" data-view="library" role="tab" aria-selected="true" id="tabLibrary" title="教学讲义、题解精讲、VLM 面试题与专题讲义">
+        <span class="tab-ico" aria-hidden="true">📚</span><span class="tab-label">题库学习</span>
+      </button>
+      <button type="button" class="side-tab" data-view="qa" role="tab" aria-selected="false" id="tabQa" title="答疑中心：Q&amp;A、知识库检索">
+        <span class="tab-ico" aria-hidden="true">💬</span><span class="tab-label">答疑中心</span><span class="tab-count" id="qaCount">—</span>
+      </button>
+      <button type="button" class="side-tab" data-view="notes" role="tab" aria-selected="false" id="tabNotes" title="我的笔记与提问">
+        <span class="tab-ico" aria-hidden="true">📝</span><span class="tab-label">我的笔记</span><span class="tab-count" id="notesCount">0</span>
+      </button>
+    </div>
+
+    <!-- ============================ 题库学习 ============================ -->
+    <section class="side-panel" id="panelLibrary" data-panel="library" role="tabpanel" aria-labelledby="tabLibrary">
+      <div class="panel-fixed">
+        <div class="cat-grid" id="catGrid" role="group" aria-label="题库分类"></div>
+        <div class="side-search">
+          <span class="side-search-ico" aria-hidden="true">🔍</span>
+          <input type="search" id="libSearch" placeholder="筛选标题 / 标签 / 摘要" autocomplete="off" spellcheck="false" aria-label="筛选题目">
+        </div>
+        <div class="filter-row" id="libFilters"></div>
+        <div class="mark-filter" id="libMarkFilter" role="group" aria-label="按学习进度筛选"></div>
+      </div>
+      <div class="panel-scroll" id="libScroll">
+        <div class="list-head" id="libListHead"></div>
+        <div class="item-list" id="itemList" aria-label="题目列表"></div>
+      </div>
+    </section>
+
+    <!-- ============================ 答疑中心 ============================ -->
+    <section class="side-panel" id="panelQa" data-panel="qa" role="tabpanel" aria-labelledby="tabQa" hidden>
+      <div class="panel-fixed">
+        <div class="qa-cat-row" id="qaCatRow" role="group" aria-label="答疑分类"></div>
+        <div class="side-search">
+          <span class="side-search-ico" aria-hidden="true">🔍</span>
+          <input type="search" id="qaSearch" placeholder="搜索问题 / 答案关键词" autocomplete="off" spellcheck="false" aria-label="搜索答疑">
+        </div>
+        <div class="ask-box">
+          <div class="ask-title">🔎 知识库检索 <span class="ask-hint">自然语言提问，定位讲义 / 题解 / 面试题片段</span></div>
+          <form class="ask-form" id="askForm" role="search">
+            <input type="search" id="askInput" placeholder="例如：GQA 的 KV Cache 怎么算？" autocomplete="off" spellcheck="false" aria-label="知识库检索问题">
+            <button type="submit" class="btn btn-primary btn-sm" id="btnAsk">检索</button>
+          </form>
+          <div class="ask-examples" id="askExamples"></div>
+        </div>
+      </div>
+      <div class="panel-scroll" id="qaScroll">
+        <div class="ask-results" id="askResults" aria-live="polite"></div>
+        <div class="list-head" id="qaListHead"></div>
+        <div class="qa-list" id="qaList" aria-label="答疑列表"></div>
+      </div>
+    </section>
+
+    <!-- ============================ 我的笔记 ============================ -->
+    <section class="side-panel" id="panelNotes" data-panel="notes" role="tabpanel" aria-labelledby="tabNotes" hidden>
+      <div class="panel-fixed panel-fixed-notes">
+        <form class="note-form" id="noteForm" novalidate>
+          <div class="note-form-title">
+            <span id="noteFormTitle">✎ 新增提问 / 笔记</span>
+            <span class="note-form-hint">记录疑问、理解或待复习点</span>
+          </div>
+          <label class="field">
+            <span class="field-label">问题 <em class="req">*</em></span>
+            <input type="text" id="noteQuestion" maxlength="2000" placeholder="例如：GQA 里 repeat_interleave 与 repeat 的区别？" autocomplete="off" required>
+          </label>
+          <label class="field">
+            <span class="field-label">我的理解 / 笔记</span>
+            <textarea id="noteBody" rows="3" maxlength="20000" placeholder="用自己的话复述一遍；支持 Markdown，可写公式与代码。"></textarea>
+          </label>
+          <div class="form-row">
+            <label class="field">
+              <span class="field-label">关联条目</span>
+              <select id="noteItem"><option value="">不关联</option></select>
+            </label>
+            <label class="field">
+              <span class="field-label">分类</span>
+              <select id="noteCategory">
+                <option value="我的提问">我的提问</option>
+                <option value="学习笔记">学习笔记</option>
+                <option value="待复习">待复习</option>
+                <option value="错题反思">错题反思</option>
+              </select>
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-sm" id="noteSubmit">保存笔记</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="noteCancel" hidden>取消编辑</button>
+            <span class="form-msg" id="noteMsg" aria-live="polite"></span>
+          </div>
+        </form>
+      </div>
+      <div class="panel-scroll" id="notesScroll">
+        <div class="list-head" id="notesHead"></div>
+        <div class="note-list" id="noteList" aria-label="笔记列表"></div>
+      </div>
+    </section>
+
+    <div class="sidebar-foot" id="sidebarFoot"></div>
+  </aside>
+
+  <div class="sidebar-scrim" id="sidebarScrim" hidden></div>
+
+  <main class="main" id="main" tabindex="-1">
+    <div class="content" id="content">
+      <div class="loading-state" id="bootLoading">
+        <span class="spinner" aria-hidden="true"></span>
+        <span>正在载入学习题库…</span>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="toast-wrap" id="toastWrap" role="status" aria-live="polite"></div>
+<noscript><div class="noscript">学习中心需要启用 JavaScript 才能运行。</div></noscript>
+
+<!-- 依赖顺序很重要：marked / KaTeX 必须在 Monaco AMD loader 之前加载，
+     否则它们的 UMD 包装会被 AMD loader 接管而不挂到 window 全局。 -->
+<script src="/vendor/marked/marked.min.js"></script>
+<script src="/vendor/katex/katex.min.js"></script>
+<script src="/vendor/katex/contrib/auto-render.min.js"></script>
+<script src="/vendor/monaco/vs/loader.js"></script>
+<script src="/static/learn.js"></script>
+</body>
+</html>

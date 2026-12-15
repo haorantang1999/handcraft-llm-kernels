@@ -1,0 +1,164 @@
+id: T1-05
+track: T1
+slug: vit_patch_and_pixel_shuffle
+title: "ViT 纯张量 Patch Embedding 与端侧 VLM 4x Pixel Shuffle 视觉压缩器"
+difficulty: Medium
+time_limit_min: 25
+requires_grad: true
+requires_cuda: false
+
+signature: "def patchify_and_downsample(images: torch.Tensor, patch_size: int, proj_weight: torch.Tensor, scale_factor: int = 2) -> torch.Tensor"
+
+banned_calls:
+  - nn.Conv2d
+  - nn.PixelUnshuffle
+  - F.pixel_unshuffle
+  - einops
+
+core_formula: |
+  N = (H//P) · (W//P)
+
+  # 1) Patchify（严格 row-major：channel 在最高位，patch 内 (p_h, p_w) 在后）
+  patches[b, i, j, (c·P + p_h)·P + p_w] = images[b, c, i·P + p_h, j·P + p_w]
+  tokens[b, i, j, :] = patches[b, i, j, :] @ proj_weight^T          -> [B, N, D]
+
+  # 2) s×s Pixel Unshuffle（s=2 即 4x 视觉 Token 压缩，邻域 row-major）
+  y[b, i, j] = concat( tokens[b, s·i + 0, s·j + 0],
+                       tokens[b, s·i + 0, s·j + 1],
+                       tokens[b, s·i + 1, s·j + 0],
+                       tokens[b, s·i + 1, s·j + 1] )                 -> 4D 通道
+  输出 shape = [B, N/s², s²·D]，元素总数守恒：N·D = (N/s²)·(s²·D)
+
+io_contract:
+  inputs:
+    - name: images
+      shape: "[B, C, H, W]，要求 H % P == 0 且 W % P == 0"
+      dtype: "float32 / float16 / bfloat16"
+      note: "必须支持 H != W 的非正方形图像与非连续（transpose 后）张量"
+    - name: patch_size
+      shape: "标量 P"
+      dtype: "int"
+      note: "patch 边长；H//P 与 W//P 还必须能被 scale_factor 整除"
+    - name: proj_weight
+      shape: "[D, C*P*P]（nn.Linear 的 [out_features, in_features] 排布）"
+      dtype: "与 images 一致"
+      note: "patch 线性投影权重，token = patches @ proj_weight.T"
+    - name: scale_factor
+      shape: "标量 s，默认 2"
+      dtype: "int"
+      note: "s=1 时退化为 [B, N, D]，不压缩"
+  outputs:
+    - name: y
+      shape: "[B, (H//P)*(W//P)//(s*s), s*s*D]"
+      dtype: "与 proj_weight.dtype 严格一致"
+      note: "s=2 时视觉 token 数减少 75%，通道维放大 4 倍"
+
+roofline: |
+  Patch 投影的算术强度（以 InternVL 经典配置为例：P=14, C=3, H=W=448, D=4096, FP16）：
+    token 数 N = 32×32 = 1024，patch 维度 C·P·P = 588
+    FLOPs = 2·N·(C·P·P)·D = 2·1024·588·4096 ≈ 4.93 GFLOP
+    访存 ≈ 图像 1.2MB + 权重 4.8MB(FP16) + patch 缓冲 2.4MB + 输出 8.4MB ≈ 16.8MB
+    算术强度 ≈ 4.93e9 / 16.8e6 ≈ 293 FLOP/byte
+  A100 的 FP16 拐点 ≈ 312 TFLOPs / 2.0 TB/s ≈ 156 FLOP/byte，因此 patch 投影在
+  GPU 上是 Compute-bound（打满 Tensor Core）；在手机 NPU（≈10 TOPS、50GB/s，
+  拐点 200 FLOP/byte）上则接近拐点，属于“算力与带宽都不宽裕”的关键路径。
+  后续 2x2 Pixel Unshuffle 是 **0 FLOP 的纯数据搬移**：读写各 8.4MB（4.19M 个
+  FP16 元素），在 2TB/s HBM 上 ≈ 8.4μs，但在 50GB/s 的 LPDDR 上 ≈ 335μs ——
+  端侧 VLM 里真正拖慢首 token 延迟的往往就是这一步纯访存的重排/投影。
+  结论：patch 投影 compute-bound，pixel unshuffle memory-bound；两者都必须融合进
+  NPU 的 DMA + GEMM 流水线，绝不能拆成多个往返 HBM 的小 kernel。
+
+edge_cases:
+  - "将 [B, C, H, W] 纯靠 reshape+permute 切成 patches 线性映射后，再将相邻 2x2 视觉 Token 在空间上合并为 1 个 4D 通道的压缩 Token；禁止 nn.Conv2d / nn.PixelUnshuffle / einops，单块 patch 展平顺序必须严格 row-major（channel 优先于 patch 内行列）"
+  - "H/W 非正方形（如 H=24, W=40）：patch 网格必须按 (H//P, W//P) 正确切分，不得交换 H/W 轴"
+  - "把相邻 2x2 视觉 Token 按 row-major 合并为 1 个 4D 通道的压缩 Token；scale_factor=1 时退化为 [B, N, D]"
+  - "非连续（transpose 后）输入张量必须支持，不得依赖 .view()"
+  - "requires_grad：输出对 images 与 proj_weight 的梯度必须有限且可回传"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "patch 切分时 H/W 网格轴写反：仅非正方形图像下空间纹理静默错乱"
+    root_cause: |
+      patchify 的 reshape 写成 images.reshape(B, C, W//P, P, H//P, P)，
+      把图像 H 轴与 W 轴的拆解顺序对调（等价于把 [H//P, P, W//P, P] 里的
+      P 与 W//P 对调）。因为 (W//P)·P·(H//P)·P == H·W，numel 守恒，
+      reshape / permute / 最终 reshape 全程合法，输出 token 数与每个 token 的
+      维度都完全正确，不会抛任何异常。
+      数学上两种切分只有在 grid_h == grid_w（即 H == W）时才逐元素等价，因此
+      32×32 的正方形图像下输出与参考实现逐位一致；一旦图像非正方形
+      （本题 prime_shape 取 H=24, W=40），每个 token 里混入的是错位的像素行，
+      投影后空间邻接关系被打乱，梯度也照样能回传 —— 完全静默。
+    symptom: "非正方形图像上输出 shape/dtype 全对、无 NaN，但 token 的空间纹理顺序错误，与参考实现数值不一致"
+    detection: "Gate 3 的 prime_shape 用例（H=24, W=40 非正方形）前向数值超差 → NUMERICAL_FAIL；pytest 手写循环比对的 patch 顺序测试同样能拦（H=4,W=6 非正方形）"
+  - variant: 2
+    file: buggy_2.py
+    title: "2x2 Pixel Unshuffle 网格轴写反：仅非正方形 token 网格下邻域合并错位"
+    root_cause: |
+      邻域网格 reshape 写成 tokens.reshape(B, mw, s, mh, s, D)，把 2x2 下采样
+      网格的 H/W 两轴尺寸取反（mh = grid_h//s、mw = grid_w//s 被互换），
+      随后 permute 与最终 reshape 全部形状合法：numel 守恒（mh·s·mw·s·D == N·D），
+      输出 token 数 N/s² 与通道维 s²D 都正确，反向传播也完全正常。
+      只有 token 网格非正方形时（mh != mw）2×2 邻域实际覆盖的 patch 与要求的
+      row-major 邻域不同；正方形网格（H==W）下两种写法逐元素等价，因此常规
+      正方形图像下完全静默。
+    symptom: "正方形图像输出与参考实现一致；非正方形网格下 2x2 邻域聚合错位、相邻 patch 局部拓扑被破坏，shape/dtype 合法且无异常"
+    detection: "Gate 3 的 degenerate_scale2_rect 用例（H=8, W=16 → 2x4 token 网格，s=2）前向数值超差 → NUMERICAL_FAIL；pytest 的 2x4 邻域 row-major 合并测试同样能拦"
+
+defense_qa:
+  - question: "端侧 VLM（InternVL / Qwen-VL / SmolVLM）为什么普遍用 Pixel Shuffle 把视觉 Token 数量减少 75%，相比 Q-Former 或 AvgPool 有什么优势？"
+    answer: |
+      Pixel Shuffle（这里其实是 Pixel Unshuffle 方向）是**无参数、无损、可逆**的
+      空间-通道重排：把相邻 2x2 的 D 维 token 拼成一个 4D 维 token，视觉 token
+      数除以 4，而每个 token 的信息量不变（元素总数守恒）。它的优势是：
+      (1) 不引入任何可学习参数、不需要额外预训练阶段，可与 projector 一起端到端微调；
+      (2) 不丢失空间细节（AvgPool 会不可逆地抹平细节，Q-Former 需要额外的交叉
+          注意力与查询向量，训练不稳定且推理多一段计算）；
+      (3) 因为只是重排，可以在 NPU 上以 DMA 完成，代价接近零；
+      (4) 省下的是 LLM 侧最贵的东西 —— 视觉 token 的 KV Cache 与注意力计算量，
+          二者都与 token 数成正比。
+    calculation: |
+      单张 448×448 图像，patch=14 → 32×32 = 1024 个视觉 token，2x2 Pixel Shuffle
+      后 → 256 个 token，减少 75%。
+      LLM 侧 KV Cache：32 层、H_kv=8、d_head=128、FP16
+        每 token 每层 = 2(K/V) × 8 × 128 × 2B = 4KB
+        每 token 全模型 = 32 × 4KB = 128KB
+        1024 token = 131.1MB；256 token = 32.8MB → 单图省 ≈ 98.3MB（正好 75%）。
+      注意力矩阵规模也从 1024² 降到 256²（FLOPs 降为 1/16）。
+  - question: "纯 reshape+permute 的 patchify 与 nn.Conv2d(kernel_size=P, stride=P) 数学上等价吗？既然等价，为什么端侧框架偏要手写？"
+    answer: |
+      数学上完全等价：Conv2d 的 weight 形状是 [D, C, P, P]，patchify 的投影矩阵是
+      [D, C·P·P]，把 Conv2d 权重 reshape 成 [D, C*P*P] 后两者逐元素相同；stride=P
+      时卷积窗口不重叠，输出位置 (i,j) 恰好对应第 i·(W//P)+j 个 token。
+      手写的工程价值在于：Conv2d 在多数框架里会先做一次 im2col 再 GEMM，带来一份
+      额外的中间张量与 kernel launch；纯 reshape+permute 的数据重排可以被端侧
+      NPU 编译器直接映射为 DMA + 一次 GEMM，且行为完全确定、与卷积实现细节解耦，
+      方便把预训练权重（如 InternVL 的 mlp1.0.weight）逐位搬过来。
+    calculation: |
+      以 P=14, C=3, H=W=448, D=4096 计：
+        patch 矩阵 = 1024 × 588 个 FP32 元素 = 1024·588·4B ≈ 2.41MB
+        Conv2d 的 im2col 缓冲正需要同样 2.41MB 的中间显存（每个位置存 588 个数）；
+        手写版用一次 reshape（非连续 view 会触发一次 2.41MB 的连续化拷贝）后
+        直接进入 1024×588 @ 588×4096 的 GEMM，FLOPs = 2·1024·588·4096 ≈ 4.93 GFLOP。
+      两者数学输出相同，但手写版少一次框架级 im2col kernel 调度，且中间张量的
+      生命周期可控，峰值显存比“Conv2d + 独立 im2col”低约 2.41MB / 图像的级别。
+  - question: "2x2 Pixel Unshuffle 之后通道维正好放大 4 倍，LLM 侧怎么消费这 4D 维 token？为什么邻域顺序必须严格 row-major？"
+    answer: |
+      正常情况下这个 4D 维 token 会被 projector（通常是 2 层 MLP，4D → 4D' → LLM_d）
+      整体映射后送入 LLM，等价于一次“降采样 + 通道混合”。顺序必须固定为
+      [(2i,2j), (2i,2j+1), (2i+1,2j), (2i+1,2j+1)]，因为 projector 的输入通道是
+      按位置拼接的：第 k 个 4D 块对应固定的子像素位置。若顺序错（如行列颠倒），
+      4 个子像素会两两互换，等价于对图像做了固定的置换扰动 —— 虽然理论上
+      projector 重新训练可以“吸收”这种置换，但会：
+      (1) 破坏与官方预训练 projector 权重的兼容性（无法直接迁移）；
+      (2) 让不同分辨率 / 不同 batch 的语义不一致，训练时出现隐性分布偏移。
+    calculation: |
+      一致性核对：1024 个 token × 4096 通道 = 4,194,304 个元素；
+      256 个压缩 token × 16384 通道 = 4,194,304 个元素，元素总数守恒（无损重排）。
+      若顺序写成列主序，则输出通道 [0:4096] 实际是 (2i+1, 2j) 而不是 (2i, 2j+1)，
+      即每个 16384 维 token 内前 1/2 的子块被成对交换；对固定的 projector 而言
+      等价于所有输入 token 整体乘了一个 4,194,304 维的置换矩阵 P（P ≠ I），
+      模型输出与参考实现全部不一致 —— 这正是 buggy_2 在 2x4 网格上被抓住的原因。
+
+mock_fit: ["T1"]
+tags: ["vit", "patch-embedding", "pixel-shuffle", "vision-token-compression", "reshape-permute"]

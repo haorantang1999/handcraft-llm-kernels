@@ -1,0 +1,24 @@
+id: VLM021
+slug: native-dynamic-resolution
+title: 原生动态分辨率解决的是什么？
+category: 视觉编码器
+section: 二、编码器
+difficulty: Medium
+tags: [动态分辨率, M-RoPE, 位置编码, 批处理]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 解决「必须缩放到固定尺寸」带来的表示损失：长图压扁、宽图裁掉、小图拉伸到模糊，形变本身就在丢信息
+  - 保留原始宽高比与像素密度，按实际尺寸切 patch，token 数随内容自适应，文档图自然拿到更多 token
+  - 难点在位置编码要从一维改到二维甚至三维（token 网格不固定），这也是 Qwen2-VL 用 M-RoPE 处理时间/高/宽三分量的原因
+  - 代价：样本间序列长度差异大，批处理、显存峰值与推理调度都要重新考虑
+follow_ups:
+  - question: 为什么上了原生动态分辨率，位置编码就必须跟着改？
+    answer: 因为 token 网格不再固定：一维位置编号只能告诉模型「第几个 token」，无法表达它在第几行第几列；必须换成二维甚至三维位置编码（如 M-RoPE 的时间、高、宽三分量），才能支撑空间关系与视频时序。
+  - question: 动态分辨率给推理服务带来哪些工程挑战？
+    answer: 不同样本的序列长度差异大，token 数随内容自适应，批处理时 padding 浪费、显存峰值和调度都更难安排；不能像固定分辨率那样假设统一长度，需要重新设计批处理与显存管理策略。
+related_items: [T1-02, T1-05, T0-04]

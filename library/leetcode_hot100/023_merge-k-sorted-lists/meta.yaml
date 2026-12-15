@@ -1,0 +1,38 @@
+id: LC023
+number: 23
+slug: merge-k-sorted-lists
+title: 合并 K 个升序链表
+difficulty: Hard
+topics:
+- 链表
+- 堆
+pattern: 链表
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/merge-k-sorted-lists/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#23
+freq:
+  rank: 24
+  value: 256
+  companies:
+  - 字节跳动
+  - 腾讯
+  - 快手
+  - 美团
+  - 阿里巴巴
+  - 猿辅导
+  - 百度
+  - 拼多多
+core:
+  kind: function
+  className: Solution
+  method: mergeKLists
+  params:
+  - name: lists
+    type: string[]
+  returns: list
+  mutates: -1
+compare: exact
+summary: 优先队列：把每条链表的头节点入小顶堆，每次弹出最小节点接上，再把它的后继入堆。时间 O(N log k) / 空间 O(k)。

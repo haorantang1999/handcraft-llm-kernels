@@ -1,0 +1,173 @@
+id: T2-04
+track: T2
+slug: grpo_group_advantage_and_kl
+title: GRPO 组内相对优势函数与无偏 Schulman KL 惩罚项
+difficulty: Hard
+time_limit_min: 30
+requires_grad: true
+requires_cuda: false
+
+signature: "def compute_grpo_loss(logps: torch.Tensor, old_logps: torch.Tensor, ref_logps: torch.Tensor, rewards: torch.Tensor, response_mask: torch.Tensor, group_size: int, clip_eps: float = 0.2, kl_beta: float = 0.04) -> torch.Tensor"
+
+banned_calls: []
+
+core_formula: |
+  # 0) 形状约定：B = num_prompts · G（prompt-major 连续排列），T = response 长度
+  #    先把 [B, T] 的 per-token logprob reshape 成 [num_prompts, G, T] 思维模型
+
+  # 1) 组内相对优势 GRPO（Group Relative Policy Optimization）
+  #    同一个 prompt 采样 G 个回答，奖励在"组内"做标准化，替代 PPO 的 Critic/Value 网络
+  mean_g = mean( r[g, 1..G] )
+  std_g  = std( r[g, 1..G], unbiased=False )
+  A[g, i] = ( r[g, i] - mean_g ) / ( std_g + 1e-4 )        # std_g ≈ 0 时 A = 0（不得 NaN）
+  A 广播到该回答的全部 response token
+
+  # 2) PPO 重要性采样比与 clip（A 对每个 token 共享）
+  ratio_t   = exp( logps_t - old_logps_t )
+  L_pg = - ( 1 / Σ_t m_t ) · Σ_t m_t · min( ratio_t · A , clip(ratio_t, 1-ε, 1+ε) · A )
+
+  # 3) 无偏 Schulman 一阶 KL 估计（k1，恒 >= 0，期望无偏）
+  KL_t = exp( ref_logps_t - logps_t ) - ( ref_logps_t - logps_t ) - 1
+         = expm1(ref_t - cur_t) - (ref_t - cur_t)
+  L_kl = ( 1 / Σ_t m_t ) · Σ_t m_t · KL_t
+
+  # 4) 总损失
+  L = L_pg + kl_beta · L_kl
+
+  # 掩码铁律：response_mask 为 0 的 padding 位置既不进 policy 项也不进 KL 项，
+  # 分母是 Σ m_t 而不是 B·T；组内归一化分母是 G 而不是整个 batch。
+
+io_contract:
+  inputs:
+    - name: logps
+      shape: "[B, T]，B = num_prompts * group_size"
+      dtype: "float32（低精度内部提升）"
+      note: "当前策略对每个 response token 的对数概率；requires_grad 的叶子"
+    - name: old_logps
+      shape: "[B, T]"
+      dtype: "float32"
+      note: "采样时旧策略的对数概率，作为 PPO ratio 的分母，必须 detach"
+    - name: ref_logps
+      shape: "[B, T]"
+      dtype: "float32"
+      note: "冻结参考模型的对数概率，用于 KL 惩罚，必须 detach"
+    - name: rewards
+      shape: "[B]（与 [num_prompts, group_size] 行优先展平等价）"
+      dtype: "float32"
+      note: "每个回答的终局标量奖励（正确性 / 规则打分 / RM 分）"
+    - name: response_mask
+      shape: "[B, T]"
+      dtype: "float32 或 bool / int（0/1）"
+      note: "1 表示真实 response token，0 表示 padding；变长 response 时逐 token 生效"
+    - name: group_size
+      shape: "Python int（G）"
+      dtype: "int"
+      note: "每个 prompt 采样的回答数；必须整除 B"
+    - name: clip_eps
+      shape: "Python float（默认 0.2）"
+      dtype: "float"
+      note: "PPO ratio 的裁剪半径"
+    - name: kl_beta
+      shape: "Python float（默认 0.04）"
+      dtype: "float"
+      note: "KL 惩罚系数"
+  outputs:
+    - name: loss
+      shape: "标量 0-dim Tensor ()"
+      dtype: "float32"
+      note: "策略梯度项 + kl_beta · KL 项；全 0 mask 时返回 0.0；组内 std=0 时不产生 NaN"
+
+roofline: |
+  GRPO loss 本身是 O(B·T) 的纯逐元素算子（exp / clip / minimum / 求和），
+  访存量 ≈ B·T·(3 个 float32 输入 + mask) ≈ 13 B/token，算术强度 < 2 FLOPs/byte，
+  是纯 Memory-bound，耗时相对 rollout 生成可以忽略：
+  B=64 prompts × G=8 组 × T=1024 token = 524288 token，loss 计算约
+  524288 × 13 B ≈ 6.8 MB 访存，在 3.35 TB/s 的 H100 上 < 3 µs。
+  GRPO 真正的收益在训练显存：PPO 需要 Actor / Critic / Reward / Reference 四套模型，
+  GRPO 用"组内奖励均值"替代 Critic 的 baseline，直接省掉整个 Value 网络。
+  以 7B 模型为例：FP16 权重 13.4 GB；若 Critic 参与训练还要 +13.4 GB 梯度（fp16）
+  + 26.8 GB AdamW 一阶/二阶动量（fp32）≈ 53.6 GB —— 一张 80GB 卡原本放不下
+  Actor + Critic 两套训练状态，GRPO 把 Critic 整块删掉，这是它能单卡跑起来的关键。
+  另外 response_mask 让变长 response 只对真实 token 计费/计梯度，不浪费 padding 算力。
+
+edge_cases:
+  - "同一 Prompt 采样的组内 G 个回答奖励全部相同（如全对全 1.0）时，组内标准差为 0，优势必须安全归零不可产生 NaN"
+  - "Schulman 一阶无偏非负 KL 估计器: exp(ref - cur) - (ref - cur) - 1"
+  - "优势必须在组内归一化（reshape 成 [num_prompts, group_size]），而不是跨整个 batch 混合归一化"
+  - "变长 response 的 response_mask 必须逐 token 生效，padding 位置不得污染梯度与分母"
+  - "ratio 超出 [1-clip_eps, 1+clip_eps] 时必须被 clip 到区间内"
+  - "group_size = 1 时组内 std = 0（unbiased std 会变 NaN），优势必须安全归零"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "优势的均值/标准差跨整个 Batch 混合归一化，而不是按 [num_prompts, group_size] 组内归一化"
+    root_cause: |
+      advantage 计算里直接把 ``rewards`` 当成一维向量在全部 B = num_prompts*G 个回答上
+      求 mean / std，然后才 reshape 回 [B, 1]。当所有 prompt 的奖励分布相同时，
+      全局统计量恰好等于组内统计量，结果完全正确；但真实训练里不同 prompt 的难度、
+      通过率差异巨大（有的 prompt 全对、有的全错），全局归一化会把"简单 prompt 的好回答"
+      和"困难 prompt 的好回答"混在同一个尺度上，优势信号被跨组污染：
+      简单组的正确回答可能得到负优势、困难组的错误回答可能得到正优势，
+      组内相对比较（GRPO 的核心）被彻底破坏，且不报错、不 NaN。
+    symptom: "不同 prompt 难度分布不一致时训练信号错乱、reward 曲线抖动或不涨；单组/同分布数据下看不出问题"
+    detection: "Gate 3 的 degenerate_group_size_one 用例（G=1 时组内 std 必为 0、优势必为 0；全局归一化却给出非零优势）-> NUMERICAL_FAIL"
+  - variant: 2
+    file: buggy_2.py
+    title: "response_mask 只用于展示，逐 token 归约时漏掉掩码，padding 位置的伪 KL 污染梯度"
+    root_cause: |
+      ``pg_loss = -surrogate.mean()``、``kl_loss = kl_per_token.mean()`` 直接对 [B, T]
+      全部 token 求平均，虽然 response_mask 已经算出来了却没有参与逐 token 归约。
+      当 batch 内所有 response 等长（mask 全 1）时两者结果完全一致；
+      但真实 GRPO rollout 的 response 长度参差不齐（早停 EOS / 最大长度截断），
+      padding 位置上的 logps 是垃圾值（甚至是模型从未生成的位置），
+      其 KL 项 exp(ref-cur)-(ref-cur)-1 会被计入 loss，既稀释真实 token 的权重，
+      又把伪 KL 梯度回传到不该更新的位置 —— 训练仍然"能跑"，只是策略在 padding 上被带偏。
+    symptom: "变长 response 的 batch 上 loss 与基准不符、padding 占比越高偏差越大；等长 batch 完全正常"
+    detection: "Gate 3 的 prime 用例（变长 mask + padding 位置注入极端 logps）数值严重不符 -> NUMERICAL_FAIL"
+
+defense_qa:
+  - question: "为什么在 VLM 空间推理或数学强化学习中，GRPO 相比传统 PPO 能够省掉将近一半的显存占用？省掉的是哪个模型？"
+    answer: |
+      省掉的是 **Critic / Value 网络**。PPO 用 GAE 需要学习一个 value function 来估计
+      baseline 与优势（Advantage = Return - V(s)），因此训练时必须同时持有
+      Actor（策略）、Critic（价值）、Reward、Reference 四套模型的权重与训练状态。
+      GRPO 的核心洞察：同一个 prompt 采样 G 个回答，直接用"组内奖励的相对大小"
+      A_i = (r_i - mean(r_group)) / (std(r_group)+eps) 作为优势估计，
+      组内均值天然就是 baseline，不再需要 Critic。于是省掉：
+      Critic 的前向/反向计算（rollout 时每个 token 一次额外 forward）、
+      Critic 的梯度、优化器状态以及 Critic 自己的一次完整训练生命周期。
+      对 7B 模型来说这是几十 GB 级别的显存，直接决定单卡/单机能否跑起来。
+    calculation: |
+      7B 模型，FP16 权重 = 6.7e9 × 2 B ≈ 13.4 GB；训练状态按每参数：
+      梯度 2 B（fp16）+ AdamW m/v 各 4 B（fp32）= 10 B/参数 → 训练状态 ≈ 67 GB。
+      一套"正在训练的模型"总计 ≈ 80.4 GB。
+      PPO：Actor(80.4 GB) + Critic(80.4 GB，同样要训练) + Ref 前向(13.4 GB)
+      ≈ 174 GB → 单张 80GB H100 放不下，至少要 2~3 卡。
+      GRPO：Actor(80.4 GB) + Ref 前向(13.4 GB) ≈ 94 GB（可配合 ZeRO/offload 塞进 1~2 卡），
+      相比 PPO 省掉 80.4 GB ≈ 46% 的总显存。若再关掉 Critic 的 rollout 前向算力，
+      单 step 时间也大约省掉一半。
+
+  - question: "GRPO 的组内标准差归一化里为什么要加 1e-4？和 PPO 的 GAE 优势相比，这种写法有什么偏差和风险？"
+    answer: |
+      加 1e-4 是为了防除零 / 防极端放大：当组内奖励几乎全相同（例如数学题全对或全错），
+      std → 0，如果不加 eps，微小的数值抖动会让优势变成 ±1e8 量级的噪声，
+      策略会被单个偶然的奖励差异带飞。加 eps 后 std≈0 的组优势被压回 O(1)，
+      同时对 std 合理的组（典型 0.1~1）影响 < 0.1%。更严谨的实现会显式判
+      std < threshold 时把整组优势置 0（本题要求），因为此时该组没有任何相对信息可学。
+      与 GAE 相比的偏差：GAE 是带折扣的、逐 token 的优势估计（能区分"中间哪一步走错"），
+      而 GRPO 的组内优势是**序列级常数**，广播到每个 token —— 它把 credit assignment
+      退化成"整个回答好/坏"，方差更低但时间分辨率更粗；同时组内标准化引入了
+      有偏的 baseline（用同组样本估计均值），G 越小偏差越大。
+    calculation: |
+      设某组 G=8 的奖励为 [1,1,1,1,1,1,1,0]（7 对 1 错）：
+      mean = 0.875，std(unbiased=False) = sqrt( ((0.125)^2×7 + (0.875)^2)/8 )
+            = sqrt( (0.1094 + 0.7656)/8 ) = sqrt(0.109375) ≈ 0.3307。
+      优势：对的 7 个 = 0.125/(0.3307+1e-4) ≈ 0.378；错的 1 个 = -0.875/0.3308 ≈ -2.645。
+      组内优势之和 = 7×0.378 - 2.645 ≈ 0（符合构造，均值归零）。
+      若 G=2 且奖励 [1,0]：std = 0.5，优势 = ±0.5/0.5001 ≈ ±0.9998（接近 ±1），
+      方差估计的误差最大 —— 这就是"小 G 时组内 baseline 有偏"的定量来源，
+      实践中 G 通常取 8~64 来让这个估计稳定。
+
+mock_fit: ["T2"]
+tags: ["grpo", "rlhf", "reinforcement-learning", "advantage", "ppo-clip", "kl-estimator", "masking"]

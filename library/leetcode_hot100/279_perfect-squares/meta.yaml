@@ -1,0 +1,35 @@
+id: LC279
+number: 279
+slug: perfect-squares
+title: 完全平方数
+difficulty: Medium
+topics:
+- 动态规划
+pattern: 动态规划
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/perfect-squares/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#279
+freq:
+  rank: 200
+  value: 24
+  companies:
+  - 字节跳动
+  - 腾讯
+  - 美团
+  - 滴滴
+  - 华为
+  - 商汤
+core:
+  kind: function
+  className: Solution
+  method: numSquares
+  params:
+  - name: n
+    type: int
+  returns: int
+  mutates: -1
+compare: exact
+summary: DP：dp[i] = min(dp[i - j²] + 1)，j² ≤ i。时间 O(n*sqrt(n)) / 空间 O(n)。

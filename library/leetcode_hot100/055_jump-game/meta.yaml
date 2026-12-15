@@ -1,0 +1,37 @@
+id: LC055
+number: 55
+slug: jump-game
+title: 跳跃游戏
+difficulty: Medium
+topics:
+- 贪心
+pattern: 贪心
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/jump-game/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#55
+freq:
+  rank: 112
+  value: 56
+  companies:
+  - 字节跳动
+  - 腾讯
+  - 华为
+  - 百度
+  - 美团
+  - 拼多多
+  - 微软
+  - 京东
+core:
+  kind: function
+  className: Solution
+  method: canJump
+  params:
+  - name: nums
+    type: int[]
+  returns: bool
+  mutates: -1
+compare: exact
+summary: 贪心：维护最远可达下标，遍历时若 i > reach 则不可达；否则 reach = max(reach, i + nums[i])。时间 O(n) / 空间 O(1)。

@@ -1,0 +1,38 @@
+id: LC543
+number: 543
+slug: diameter-of-binary-tree
+title: 二叉树的直径
+difficulty: Easy
+topics:
+- 二叉树
+- DFS
+pattern: 二叉树
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/diameter-of-binary-tree/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#543
+freq:
+  rank: 84
+  value: 82
+  companies:
+  - 字节跳动
+  - 美团
+  - 阿里巴巴
+  - 微软
+  - 猿辅导
+  - 腾讯
+  - 快手
+  - 百度
+core:
+  kind: function
+  className: Solution
+  method: diameterOfBinaryTree
+  params:
+  - name: root
+    type: tree
+  returns: int
+  mutates: -1
+compare: exact
+summary: 后序 DFS：对每个节点计算 left+right 更新全局最大直径，向上返回 1+max(left,right)。时间 O(n) / 空间 O(h)。

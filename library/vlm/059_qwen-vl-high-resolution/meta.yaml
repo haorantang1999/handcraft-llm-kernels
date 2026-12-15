@@ -1,0 +1,24 @@
+id: VLM059
+slug: qwen-vl-high-resolution
+title: Qwen-VL 为了吃高分辨率做了什么？
+category: 模型拆解
+section: 六、系列模型拆解
+difficulty: Medium
+tags: [Qwen-VL, 动态分辨率, 窗口注意力, 组件现代化]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 原生动态分辨率：不把图缩放到固定尺寸，按原始宽高切 patch，token 数随内容自适应，配合 M-RoPE 提供二维位置信息，文档/表格/密集小字识别率直接上来
+  - 视觉塔改用窗口注意力：把 ViT 里的全局注意力换成局部窗口，避免高分辨率下注意力的平方开销
+  - 主干组件现代化：用 RMSNorm、SwiGLU、QKV bias 替换传统实现
+  - 组合思路：先让输入真高分辨率，再让编码器扛得住，最后压输出 token 数
+follow_ups:
+  - question: Qwen-VL 的高分辨率方案为什么是「组合拳」，而不是只上动态分辨率？
+    answer: 只上动态分辨率会让 token 数和注意力开销随分辨率暴涨，必须用窗口注意力把 ViT 的平方开销压下来，再配合组件现代化提升效率、压输出 token 数；组合起来才是「先输入真高分辨率，再让编码器扛得住，最后压 token」。
+  - question: 窗口注意力在 Qwen-VL 里解决的是哪一层的问题？
+    answer: 解决视觉编码器内部的问题：把 ViT 的全局注意力换成局部窗口，避免高分辨率下 token 数平方级增长带来的注意力开销；它作用在编码阶段，输出 token 数的压缩则由其他手段负责。
+related_items: [T1-05, T1-02, T1-01, T3-01]

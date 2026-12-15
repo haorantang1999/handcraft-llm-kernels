@@ -1,0 +1,23 @@
+id: VLM036
+slug: generator-metric-tradeoffs
+title: 生成器的核心指标有哪些冲突？
+category: 生成与扩散
+section: 四、生成器
+difficulty: Medium
+tags: [可控性, 保真度, 一致性, 推理效率]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 可控性、保真度、一致性、推理效率四个核心指标互相拉扯
+  - 加引导强度能提升可控性，但会牺牲多样性、让画面发灰；减少采样步数提速会掉保真；加强帧间约束提升一致性，又会限制动态
+  - 生成侧设计从来不是「选最强的模型」，而是在四个目标里找到匹配业务场景的那个点
+follow_ups:
+  - question: 提高引导强度会带来什么副作用？
+    answer: 引导强度提升可控性，让输出更贴合条件，但会牺牲生成多样性、画面容易发灰；这是可控性与多样性/保真之间的直接拉扯，需要按业务场景取折中，而不是一味加大引导。
+  - question: 为什么生成模型不存在「四项指标全优」的配置？
+    answer: 可控性、保真度、一致性、推理效率互相拉扯：强化任一项目标的手段都会牺牲其他项。例如加引导提可控会掉多样性、减步数提效率会掉保真、加帧间约束提一致会限制动态，因此只能选匹配业务场景的平衡点。
+related_items: []

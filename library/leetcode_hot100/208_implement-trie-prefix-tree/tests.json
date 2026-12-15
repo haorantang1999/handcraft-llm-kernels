@@ -1,0 +1,166 @@
+{
+  "core": [
+    {
+      "ops": [
+        "Trie",
+        "insert",
+        "search",
+        "search",
+        "startsWith",
+        "insert",
+        "search"
+      ],
+      "args": [
+        [],
+        [
+          "apple"
+        ],
+        [
+          "apple"
+        ],
+        [
+          "app"
+        ],
+        [
+          "app"
+        ],
+        [
+          "app"
+        ],
+        [
+          "app"
+        ]
+      ],
+      "expected": [
+        null,
+        null,
+        true,
+        false,
+        true,
+        null,
+        true
+      ]
+    },
+    {
+      "ops": [
+        "Trie",
+        "insert",
+        "search",
+        "search",
+        "startsWith",
+        "search"
+      ],
+      "args": [
+        [],
+        [
+          "hello"
+        ],
+        [
+          "hell"
+        ],
+        [
+          "hello"
+        ],
+        [
+          "hell"
+        ],
+        [
+          "hello"
+        ]
+      ],
+      "expected": [
+        null,
+        null,
+        false,
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "ops": [
+        "Trie",
+        "search"
+      ],
+      "args": [
+        [],
+        [
+          "a"
+        ]
+      ],
+      "expected": [
+        null,
+        false
+      ]
+    },
+    {
+      "ops": [
+        "Trie",
+        "startsWith"
+      ],
+      "args": [
+        [],
+        [
+          ""
+        ]
+      ],
+      "expected": [
+        null,
+        true
+      ]
+    },
+    {
+      "ops": [
+        "Trie",
+        "insert",
+        "insert",
+        "search",
+        "search"
+      ],
+      "args": [
+        [],
+        [
+          "a"
+        ],
+        [
+          "ab"
+        ],
+        [
+          "a"
+        ],
+        [
+          "ab"
+        ]
+      ],
+      "expected": [
+        null,
+        null,
+        null,
+        true,
+        true
+      ]
+    }
+  ],
+  "acm": [
+    {
+      "input": "6\ninsert apple\nsearch apple\nsearch app\nstartsWith app\ninsert app\nsearch app\n",
+      "output": "true\nfalse\ntrue\ntrue\n"
+    },
+    {
+      "input": "5\ninsert hello\nsearch hell\nstartsWith hell\nsearch hello\nstartsWith hello\n",
+      "output": "false\ntrue\ntrue\ntrue\n"
+    },
+    {
+      "input": "1\ninsert abc\n",
+      "output": ""
+    },
+    {
+      "input": "2\nsearch a\ninsert a\n",
+      "output": "false\n"
+    },
+    {
+      "input": "3\nstartsWith ab\ninsert ab\nsearch ab\n",
+      "output": "false\ntrue\n"
+    }
+  ]
+}

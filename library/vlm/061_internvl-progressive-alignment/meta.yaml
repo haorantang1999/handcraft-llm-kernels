@@ -1,0 +1,23 @@
+id: VLM061
+slug: internvl-progressive-alignment
+title: InternVL 的渐进式对齐是什么思路？
+category: 模型拆解
+section: 六、系列模型拆解
+difficulty: Hard
+tags: [InternVL, 渐进式对齐, 小模型, 训练成本]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 思路是别一上来就把视觉塔和一个大 LLM 绑在一起训：先用一个较小的语言模型训好视觉编码器和映射器，让视觉侧先学会往语言空间靠；等视觉表示质量稳定后，再迁移到更大的 LLM 上做联合训练
+  - 道理：视觉编码器的对齐过程需要大量迭代，一开始就挂在最大最贵的 LLM 上，试错成本高得离谱；而视觉对齐一旦完成，对 LLM 规模的依赖其实不强
+  - 收益：总训练成本明显下降、过程更稳，算力受限时也更容易给出可交付的中间版本
+follow_ups:
+  - question: 为什么先用小 LLM 做视觉对齐更划算？
+    answer: 视觉编码器的对齐需要大量迭代；一开始就挂在最大最贵的 LLM 上，每次试错都极贵。先用较小的语言模型把视觉编码器和映射器训到表示稳定，再迁移到大 LLM 联合训练，试错成本大幅下降，而对齐完成后对 LLM 规模的依赖并不强。
+  - question: InternVL 渐进式对齐的工程收益是什么？
+    answer: 总训练成本明显下降、训练过程更稳；在算力受限时还能先交付一个对齐好的中间版本，再逐步升级到更大的 LLM，而不必等整套大模型联合训练跑完。
+related_items: [T1-06]

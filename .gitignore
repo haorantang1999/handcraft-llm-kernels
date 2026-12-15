@@ -1,0 +1,38 @@
+# Python / tooling
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Local runtime data
+data/progress.db
+data/progress.db-*
+data/selfcheck_report.json
+data/audit_report.json
+data/learning_audit.json
+data/*.log
+data/shot_*.png
+data/learn_*.png
+.tmp/
+
+# User answer sandbox (keep directory structure, ignore answers)
+workspace/current/*.py
+workspace/mock/*.py
+!workspace/current/.gitkeep
+!workspace/mock/.gitkeep
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+
+# Test / build leftovers
+pytest-cache-files-*
+pytest-of-*
+torchinductor_*
+*.egg-info/

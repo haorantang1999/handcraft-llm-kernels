@@ -1,0 +1,13 @@
+id: DOC005
+slug: learning-path-14-days
+title: 14 天学习路线：手撕算子 + Hot 100 + VLM 面试
+category: 学习路线
+description: 把 24 道手撕题、LeetCode Hot 100、83 道 VLM 面试题与专题讲义排成 14 天可执行计划，含每日任务、复盘方法与验收清单。
+order: 5
+reading_min: 18
+source:
+  repo: handcraft-llm-kernels
+  path: docs/LIBRARY_CONTRACT.md
+  license: MIT
+  commit: ""
+  url: ""

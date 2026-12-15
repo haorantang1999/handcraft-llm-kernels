@@ -1,0 +1,50 @@
+{
+  "core": [
+    {
+      "args": [
+        "intersectList:[[4,1,8,4,5],[5,0,1,8,4,5],2,3]",
+        "intersectB:"
+      ],
+      "expected": "list:[8,4,5]"
+    },
+    {
+      "args": [
+        "intersectList:[[1,2,3],[9,2,3],1,1]",
+        "intersectB:"
+      ],
+      "expected": "list:[2,3]"
+    },
+    {
+      "args": [
+        "intersectList:[[1],[1],0,0]",
+        "intersectB:"
+      ],
+      "expected": "list:[1]"
+    },
+    {
+      "args": [
+        "intersectList:[[2,4,6],[8,2,4,6],0,1]",
+        "intersectB:"
+      ],
+      "expected": "list:[2,4,6]"
+    }
+  ],
+  "acm": [
+    {
+      "input": "5 6\n4 1 8 4 5\n5 0 1 8 4 5\n2 3\n",
+      "output": "8 4 5\n"
+    },
+    {
+      "input": "3 3\n1 2 3\n9 2 3\n1 1\n",
+      "output": "2 3\n"
+    },
+    {
+      "input": "1 1\n1\n1\n0 0\n",
+      "output": "1\n"
+    },
+    {
+      "input": "3 4\n2 4 6\n8 2 4 6\n0 1\n",
+      "output": "2 4 6\n"
+    }
+  ]
+}

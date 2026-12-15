@@ -1,0 +1,24 @@
+id: VLM072
+slug: when-not-to-use-mllm
+title: 什么情况下不该上多模态大模型？
+category: 原生架构与落地
+section: 七、原生架构与落地
+difficulty: Medium
+tags: [选型, 专用模型, 实时性, 成本]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 任务高度确定且量极大：如固定格式票据字段抽取、流水线缺陷分类，用专用小模型或传统 CV 加 OCR 模板精度更高、成本低一到两个数量级，MLLM 在这儿属于高射炮打蚊子
+  - 要求像素级精度的测量类任务：尺寸测量、亚像素缺陷定位，MLLM 输出的坐标精度撑不住判定
+  - 强实时且算力受限：端侧或高并发场景，推理时延和显存都过不了门槛
+  - 本来只有文本的任务：硬套多模态只会增加成本和幻觉风险；判断标准可简化成——这个任务是否需要「开放式语义理解加灵活的自然语言输出」
+follow_ups:
+  - question: 固定格式票据字段抽取为什么不该用 MLLM？
+    answer: 这类任务高度确定且量极大：专用小模型或传统 CV 加 OCR 模板精度更高、成本低一到两个数量级；MLLM 属于高射炮打蚊子，成本高且输出稳定性不如专用流水线。
+  - question: 用一句话判断一个任务该不该上 MLLM？
+    answer: 看它是否需要「开放式语义理解 + 灵活的自然语言输出」：需要就用 MLLM，不需要就老老实实用专用方案（小模型、传统 CV/OCR 模板）；确定性强、量极大、要像素级精度或强实时的场景都应绕开。
+related_items: [T3-02, T3-04]

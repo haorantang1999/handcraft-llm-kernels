@@ -1,0 +1,52 @@
+{
+  "core": [
+    {
+      "args": [
+        "randomList:[[7,-1],[13,0],[11,4],[10,2],[1,0]]"
+      ],
+      "expected": "randomList:[[7,-1],[13,0],[11,4],[10,2],[1,0]]"
+    },
+    {
+      "args": [
+        "randomList:[[1,1],[2,1]]"
+      ],
+      "expected": "randomList:[[1,1],[2,1]]"
+    },
+    {
+      "args": [
+        "randomList:[[3,-1],[3,-1],[3,-1]]"
+      ],
+      "expected": "randomList:[[3,-1],[3,-1],[3,-1]]"
+    },
+    {
+      "args": [
+        "randomList:[[1,0]]"
+      ],
+      "expected": "randomList:[[1,0]]"
+    },
+    {
+      "args": [
+        "randomList:[]"
+      ],
+      "expected": "randomList:[]"
+    }
+  ],
+  "acm": [
+    {
+      "input": "5\n7 -1\n13 0\n11 4\n10 2\n1 0\n",
+      "output": "7 -1\n13 0\n11 4\n10 2\n1 0\n"
+    },
+    {
+      "input": "2\n1 1\n2 1\n",
+      "output": "1 1\n2 1\n"
+    },
+    {
+      "input": "1\n1 0\n",
+      "output": "1 0\n"
+    },
+    {
+      "input": "0\n",
+      "output": ""
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+id: VLM023
+slug: visual-token-budget
+title: 视觉 token 该留多少个？
+category: 视觉编码器
+section: 二、编码器
+difficulty: Medium
+tags: [Token预算, 内容自适应, 路由, 信息密度]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 没有标准答案：视觉 token 该留多少取决于图像信息密度，而固定压缩率恰恰假设所有图密度一样
+  - 固定压缩两头都亏：按简单图设上限，文档图会丢字；按文档图设上限，普通图片白吃几倍算力
+  - 现在走内容自适应：先用轻量打分器或路由判断复杂度，再决定压缩率；落地省事做法是先按「文档型还是自然图型」二分类路由，拿到大部分收益，不必一上来就上可学习路由
+follow_ups:
+  - question: 为什么「固定压缩率」在真实业务里必然吃亏？
+    answer: 固定压缩率隐含「所有图信息密度相同」的假设，但文档表格要几百上千 token，「这张图里有什么」几十个就够；按简单图设上限会丢文档字，按文档图设上限又让普通图白吃几倍算力。
+  - question: 内容自适应压缩落地时，路由模块有什么硬约束？
+    answer: 路由本身的成本必须极低：如果判断复杂度要跑一遍完整编码，省下来的算力就全赔回去了；所以实践中多用简单的可学习门或统计量做粗分，先用「文档型/自然图型」二分类拿到大部分收益。
+related_items: [T1-05]

@@ -1,0 +1,56 @@
+{
+  "core": [
+    {
+      "args": [
+        2
+      ],
+      "expected": 2
+    },
+    {
+      "args": [
+        3
+      ],
+      "expected": 3
+    },
+    {
+      "args": [
+        1
+      ],
+      "expected": 1
+    },
+    {
+      "args": [
+        45
+      ],
+      "expected": 1836311903
+    },
+    {
+      "args": [
+        10
+      ],
+      "expected": 89
+    }
+  ],
+  "acm": [
+    {
+      "input": "2\n",
+      "output": "2\n"
+    },
+    {
+      "input": "3\n",
+      "output": "3\n"
+    },
+    {
+      "input": "1\n",
+      "output": "1\n"
+    },
+    {
+      "input": "45\n",
+      "output": "1836311903\n"
+    },
+    {
+      "input": "10\n",
+      "output": "89\n"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+id: VLM032
+slug: positional-encoding-in-projector
+title: 映射器里为什么要加位置编码？
+category: 映射器与对齐
+section: 三、映射器
+difficulty: Medium
+tags: [位置编码, 2D位置, 空间推理, 坐标定位]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 视觉 token 是 patch 的集合，没有天然的先后顺序；不显式注入位置信息，模型看到的就是一袋无序的局部特征
+  - 加了位置编码，模型才能建立「左上角」「右下角」的概念，进而支持空间关系推理、版面结构理解与坐标定位输出
+  - 实现分绝对位置和相对位置两类，高分辨率模型多用二维或三维绝对位置编码
+  - 放映射器之前还是之后都可以，但必须在视觉 token 进 LLM 之前注入
+follow_ups:
+  - question: 位置编码在映射器之前注入还是之后注入更好？
+    answer: 两种都可以：只要在视觉 token 进入 LLM 之前把位置信息注入即可；高分辨率模型多用二维或三维绝对位置编码，具体放在映射器前还是后属于实现选择，关键是位置信号不能缺。
+  - question: 如果不加位置编码，哪些下游任务会明显变差？
+    answer: 空间关系推理（左右、上下）、版面结构理解（表头与单元格、图注归属）以及框坐标定位输出都会明显变差：模型只看到无序的局部特征袋，无法建立位置概念，也就无法判断物体在哪里、彼此如何排列。
+related_items: [T1-02, T1-05]

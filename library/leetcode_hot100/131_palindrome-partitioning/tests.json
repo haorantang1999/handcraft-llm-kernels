@@ -1,0 +1,90 @@
+{
+  "core": [
+    {
+      "args": [
+        "aab"
+      ],
+      "expected": [
+        [
+          "a",
+          "a",
+          "b"
+        ],
+        [
+          "aa",
+          "b"
+        ]
+      ]
+    },
+    {
+      "args": [
+        "a"
+      ],
+      "expected": [
+        [
+          "a"
+        ]
+      ]
+    },
+    {
+      "args": [
+        "aba"
+      ],
+      "expected": [
+        [
+          "a",
+          "b",
+          "a"
+        ],
+        [
+          "aba"
+        ]
+      ]
+    },
+    {
+      "args": [
+        "aaa"
+      ],
+      "expected": [
+        [
+          "a",
+          "a",
+          "a"
+        ],
+        [
+          "a",
+          "aa"
+        ],
+        [
+          "aa",
+          "a"
+        ],
+        [
+          "aaa"
+        ]
+      ]
+    }
+  ],
+  "acm": [
+    {
+      "input": "aab\n",
+      "output": "a a b\naa b\n"
+    },
+    {
+      "input": "a\n",
+      "output": "a\n"
+    },
+    {
+      "input": "aba\n",
+      "output": "a b a\naba\n"
+    },
+    {
+      "input": "abb\n",
+      "output": "a b b\na bb\n"
+    },
+    {
+      "input": "aaaa\n",
+      "output": "a a a a\na a aa\na aa a\na aaa\naa a a\naa aa\naaa a\naaaa\n"
+    }
+  ]
+}

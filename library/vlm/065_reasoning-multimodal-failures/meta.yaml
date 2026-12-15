@@ -1,0 +1,24 @@
+id: VLM065
+slug: reasoning-multimodal-failures
+title: 推理型多模态常见怎么翻车？
+category: 模型拆解
+section: 六、系列模型拆解
+difficulty: Medium
+tags: [重复生成, 看图即弃, 过度思考, 信息通路]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 重复生成：长推理链里模型陷入复制前文，输出同一句话直到超长，一旦进入循环就很难靠采样参数救回来
+  - 看图即弃：思考过程写得头头是道但结论与图像无关，根子在模态鸿沟，模型宁可相信语言先验；诊断方法还是遮挡或替换图像看输出变不变
+  - 过度思考导致漂移：推理链越长，中间一步的错觉会被后面反复放大，最后给出自信但错误的答案
+  - 共同点：多模态推理的失效大多不是知识不够，而是信息通路没打通
+follow_ups:
+  - question: 「看图即弃」怎么诊断？根因是什么？
+    answer: 用遮挡实验或替换图像，看输出是否变化：如果思考过程和结论都不变，说明模型没用视觉证据。根子在模态鸿沟——模型宁可相信语言先验，视觉信息与语言推理的信息通路没有真正打通。
+  - question: 为什么推理链越长，错误反而越自信？
+    answer: 长推理链中某一步产生的错觉（比如看错图或误读条件）会被后续步骤反复引用和放大，模型在错误的中间结论上继续自洽推演，最后给出看起来完整、实际错误的答案，且语气自信。
+related_items: [T2-04, T1-06]

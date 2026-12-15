@@ -1,0 +1,14 @@
+{
+  "//": "workspace/ is the zero-AI whiteboard sandbox. Do not recommend AI coding assistants here.",
+  "unwantedRecommendations": [
+    "GitHub.copilot",
+    "GitHub.copilot-chat",
+    "Codeium.codeium",
+    "TabNine.tabnine-vscode",
+    "Continue.continue",
+    "Supermaven.supermaven",
+    "sourcegraph.cody-ai",
+    "AmazonWebServices.amazon-q-vscode"
+  ],
+  "recommendations": ["ms-python.python", "ms-python.vscode-pylance"]
+}

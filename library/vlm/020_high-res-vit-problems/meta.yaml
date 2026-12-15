@@ -1,0 +1,24 @@
+id: VLM020
+slug: high-res-vit-problems
+title: 高分辨率图像进 ViT 会出什么问题？
+category: 视觉编码器
+section: 二、编码器
+difficulty: Medium
+tags: [高分辨率, Token爆炸, 动态分块, 窗口注意力]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - token 数按 (H/16)×(W/16) 增长，边长翻倍 token 翻四倍，注意力计算量还要再平方一次，显存与时延都受不了
+  - 但文档 OCR、界面理解、密集小目标又必须要高分辨率
+  - 四类常见解法：动态分块、多尺度编码、token 压缩、窗口注意力
+  - 工程上一般是动态分块加 token 压缩的组合
+follow_ups:
+  - question: 为什么高分辨率下计算量会涨得比 token 数更快？
+    answer: token 数本身随边长平方增长；而 ViT 自注意力的复杂度又与 token 数（序列长度）的平方成正比，两者叠加导致分辨率翻倍时计算量约涨 16 倍，显存和时延都难以承受。
+  - question: 动态分块简单有效，它的主要代价是什么？
+    answer: 把大图切成固定尺寸子图分别编码再拼 token，简单且能复用低分辨率模型；但切分会割断跨块语义，模型难以理解跨越不同切片的物体，因此工程上常再叠加 token 压缩或多尺度编码来缓解。
+related_items: [T1-03, T1-05, T3-01]

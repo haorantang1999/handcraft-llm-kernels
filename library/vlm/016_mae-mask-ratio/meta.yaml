@@ -1,0 +1,23 @@
+id: VLM016
+slug: mae-mask-ratio
+title: MAE 的遮蔽率为什么能到 75%？
+category: 视觉编码器
+section: 二、编码器
+difficulty: Medium
+tags: [MAE, 自监督, 遮蔽率, 非对称编解码]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 75% 遮蔽率的核心：编码器只看可见的 25% patch，再用轻量解码器重建被遮像素；图像信息冗余远高于语言，大部分被遮 patch 能从邻域猜出大概，任务可学又有难度
+  - 75% 不是拍脑袋：论文做过消融，遮蔽率太低会退化成「抄邻居」的简单任务，学不到好表示
+  - 效率来自非对称编解码：编码器只处理 25% patch，训练提速约三倍；沉重的解码器只在预训练用，下游直接扔掉
+follow_ups:
+  - question: 为什么遮蔽率不是越高越好、也不是越低越好？
+    answer: 遮蔽率太低时，被遮 patch 几乎都能从邻域直接抄出来，任务太简单，模型学不到有意义表示；太高则可见信息过少、重建欠定。75% 是论文消融得到的有效工作点，具体最优值需按数据与模型调整。
+  - question: MAE 为什么训练效率高，但下游任务并不需要那个解码器？
+    answer: 非对称设计让编码器只处理 25% 的 patch，训练提速约三倍；解码器只负责重建像素、帮助编码器学到表示，所以它只在预训练阶段使用，下游任务直接拿编码器特征，解码器可以直接扔掉。
+related_items: [T1-05, T1-07]

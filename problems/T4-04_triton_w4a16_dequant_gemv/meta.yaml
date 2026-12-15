@@ -1,0 +1,177 @@
+id: T4-04
+track: T4
+slug: triton_w4a16_dequant_gemv
+title: "端侧/推理终极挑战：Triton W4A16 在线解包反量化矩阵向量乘 (GEMV)"
+difficulty: Hard
+time_limit_min: 40
+requires_grad: false
+requires_cuda: true
+
+signature: "def triton_w4a16_gemv(x: torch.Tensor, packed_qweight: torch.Tensor, scales: torch.Tensor, zeros: torch.Tensor, group_size: int = 32) -> torch.Tensor"
+
+banned_calls: []
+
+core_formula: |
+  权重 [N, K] 采用 group-wise 无符号 int4 量化（每组 group_size 个 K 元素共享
+  一个 scale 和一个 zero-point）：
+
+      q[n, k]      = round(W[n, k] / scale[n, g] + zero[n, g]) ∈ [0, 15]
+      W_hat[n, k]  = (q[n, k] - zero[n, g]) * scale[n, g]
+      g            = k // group_size                 # 用原始 K 下标，不是字节下标！
+
+  两个相邻的 4-bit code 打包进一个 uint8（低 4 位 = 偶数 k，高 4 位 = 奇数 k）：
+
+      packed[n, k // 2] = q[n, 2m] | (q[n, 2m + 1] << 4)
+      q[n, 2m]          = packed[n, m] & 0x0F
+      q[n, 2m + 1]      = (packed[n, m] >> 4) & 0x0F
+
+  Decode 阶段（batch=1）的 W4A16 GEMV：
+
+      y[0, n] = sum_k x[0, k] * W_hat[n, k]
+              = sum_k x[0, k] * (unpack(packed[n, k // 2]) - zero[n, k // group_size])
+                              * scale[n, k // group_size]
+
+  铁律：解包、反量化、乘加必须在 Triton 寄存器内完成，全程不向 HBM 写出
+  解压后的完整 FP16 权重矩阵（否则 W4A16 的带宽优势会被 dequant 的写回抵消）。
+
+io_contract:
+  inputs:
+    - name: x
+      shape: "[1, K]（Decode 阶段 batch=1）"
+      dtype: "float16 / bfloat16 / float32"
+      note: "K 必须为偶数（int4 两两打包）；支持非连续张量"
+    - name: packed_qweight
+      shape: "[N, K // 2]"
+      dtype: "torch.uint8"
+      note: "每字节低 4 位 = K 维偶数索引元素，高 4 位 = 奇数索引元素（小端 nibble 序）"
+    - name: scales
+      shape: "[N, ceil(K / group_size)]"
+      dtype: "与 x 一致"
+      note: "每个 group 一个反量化 scale"
+    - name: zeros
+      shape: "[N, ceil(K / group_size)]"
+      dtype: "与 x 一致"
+      note: "无符号 zero-point ∈ [0, 15]（以浮点存储）"
+    - name: group_size
+      shape: "标量 int"
+      dtype: "int"
+      note: "默认 32；不要求整除 K（最后一个 group 可以不满）"
+  outputs:
+    - name: y
+      shape: "[1, N]"
+      dtype: "与 x 严格一致"
+      note: "y[0, n] = sum_k x[0, k] * W_hat[n, k]；不允许 NaN/Inf"
+
+roofline: |
+  Decode 阶段 GEMV 没有矩阵乘的并行度，只剩"读权重 + 读激活"的纯带宽问题。
+  对一层 [N, K] 权重：
+      W4A16 需要读 packed_qweight（N*K/2 bytes）+ scales/zeros（N*ceil(K/32)*2*2 bytes）
+      + x（K*2 bytes）+ 写 y（N*2 bytes）
+      FLOPs = 2*N*K（一次乘 + 一次加）
+
+  具体数字（N=K=4096，FP16 激活）：
+      packed = 4096*4096/2 = 8.0 MB
+      scales/zeros = 4096*128*2 字节 * 2 = 2.0 MB
+      x / y 可忽略 → 总访存 ≈ 10.0 MB，FLOPs = 33.55 M
+      算术强度 ≈ 33.55 MFLOP / 10 MB ≈ 3.3 FLOP/byte，远低于 H100 拐点 ~80
+      → 纯 Memory-bound：H100（3.35 TB/s）理论下限 ≈ 3.0 μs。
+
+  错误做法（先在 PyTorch 里 dequant 成 FP16 再做 cuBLAS matmul）：
+      dequant kernel：读 10.0 MB + 写 32.0 MB FP16 权重
+      matmul：再读 32.0 MB 权重 + 写 y
+      → 额外 64 MB HBM 流量（6.4 倍），下限变成 ≈ 22 μs，
+      而且 32 MB 中间张量还要额外占显存。在线寄存器解包能把这条路彻底省掉。
+
+edge_cases:
+  - "模拟 Decode 阶段 Batch=1: x 形状 [1, K] (FP16), packed_qweight 形状 [N, K // 2] (uint8)"
+  - "在 Triton 寄存器内直接通过位移解包高低两个 Int4，结合对应 group 的 scale 和 zero 反量化为 FP16/FP32 并与 x 完成点积归约，全程不向 HBM 写出任何解压后的完整 FP16 权重矩阵"
+  - "group_size 不整除 K（如 K=250, group_size=32）时，最后一个不满 group 的 scale 索引仍必须正确"
+  - "int4 打包的 nibble 序：低 4 位 = 偶数 K 元素、高 4 位 = 奇数 K 元素，解包时不得高低颠倒"
+  - "group 索引必须按原始 K 元素数（k // group_size）计算，不能按 packed 字节数（byte // group_size）"
+  - "全 0 激活：输出必须全 0 且有限"
+  - "非连续 x 输入必须支持"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "高低 4 位解包颠倒：偶/奇 K 索引与 nibble 位置错位"
+    root_cause: |
+      打包时约定「低 4 位存偶数 k、高 4 位存奇数 k」，而 buggy 的 kernel 在
+      `tl.where((offs_k & 1) == 0, low, high)` 里把两个分支写反，
+      奇数 k 取到了低 4 位、偶数 k 取到了高 4 位。反量化公式、group scale、
+      点积归约全部正确，甚至 shape/dtype 也完全合法，只是每对相邻元素被交换，
+      GEMV 求和结果相对参考值随机偏移。不报错、不 NaN。
+    symptom: "所有输出元素都与参考值有 O(1) 相对误差（shape/dtype 完全正确）"
+    detection: "Gate 3 的 normal 用例前向数值不匹配 → NUMERICAL_FAIL"
+  - variant: 2
+    file: buggy_2.py
+    title: "Group 索引按 packed 字节数计算：scale/zero 索引错位一半"
+    root_cause: |
+      scale/zero 的 group 是按原始 K 元素分组的：g = k // group_size。
+      buggy 版本用 packed 字节下标 `byte_idx = k // 2` 再去算 group：
+      `g = byte_idx // group_size`，等价于把 group 宽度当成 2*group_size。
+      当 K <= group_size（只有一个 group）时索引恒为 0，结果完全正确；
+      但 K=250、group_size=32 时从 k=64 开始用错 scale，输出静默漂移。
+    symptom: "K > group_size（多于一个 group）时输出错误，单 group 小 K 用例完全正常"
+    detection: "Gate 3 的 prime 用例（K=250, group_size=32, 8 个 group）前向数值不匹配 → NUMERICAL_FAIL"
+
+defense_qa:
+  - question: "如果在算子外部先调用 PyTorch 把 Int4 解压成 FP16 矩阵存入显存，再调 cuBLAS `torch.matmul`，和在 Triton 寄存器内边解包边乘加相比，性能差距为什么巨大？"
+    answer: |
+      Decode（batch=1）阶段 GEMV 是纯 Memory-bound，性能 = 有效字节数 / HBM 带宽。
+      寄存器内解包的访存：只读 ~N*K/2 bytes 的 packed 权重 + 少量 scale/zero + x，写 y。
+      外部 dequant 的访存：dequant kernel 要读 packed 并把 N*K*2 bytes 的 FP16 矩阵
+      写进 HBM，matmul 再把这个 32 MB 的矩阵完整读回来 —— 平白多出两次全量 HBM 往返，
+      还多占一份显存（对 7B 模型单层就是几十 MB，全部层驻留会直接 OOM）。
+      即使 cuBLAS 的 GEMV 本身已经打满带宽，前面这两趟额外的 64 MB 也无法被隐藏，
+      所以 W4A16 的 4 倍带宽收益会被这一步吃掉大半。
+    calculation: |
+      N=K=4096，FP16：
+        packed 权重 = 4096*4096/2 = 8.0 MB；scales+zeros ≈ 2.0 MB；
+        在线解包总访存 ≈ 10 MB → H100 3.35 TB/s 下限 ≈ 3.0 μs；
+        外部 dequant：dequant 读 10 MB + 写 32 MB = 42 MB，
+        matmul 读 32 MB → 总计 74 MB → 下限 ≈ 22 μs，是前者的 ~7.4 倍；
+        另外 FP16 中间权重 32 MB 常驻显存：32 层 7B 模型若全部物化需 1 GB 量级，
+        而 W4 权重本身只有 4 GB/8 的一半。
+  - question: "解包时为什么必须 `(packed >> 4) & 0x0F`，直接 `packed >> 4` 有什么问题？group 索引为什么要用 k 而不是字节下标？"
+    answer: |
+      1) nibble 提取：uint8 的高 4 位在逻辑上就是 `packed >> 4`，但这一步只在
+         该 uint8 被当作无符号数时才安全。如果加载后被扩展成 int8 / 有符号类型，
+         右移是算术右移，符号位会被复制，高 4 位会混入 0xF；因此工业实现一律
+         先零扩展到 int32 再 `& 0x0F`，或显式做 `& 0x0F` 兜底。
+      2) group 索引：scale/zero 的分组单位是原始 K 元素，每 group_size 个
+         连续 k 共享一个 scale。一个 packed 字节里有两个 k，所以字节下标
+         `byte = k // 2` 与 group 索引差了一倍关系；必须用 `g = k // group_size`，
+         绝不能写成 `g = (k // 2) // group_size`（等价于 group 宽度翻倍）。
+         这类 bug 在 K <= group_size 的单 group 配置下完全不可见，非常隐蔽。
+    calculation: |
+      K=250, group_size=32 → group 数 = ceil(250/32) = 8，合法 g ∈ [0, 7]：
+        k=0..31 → g=0；k=32..63 → g=1；…；k=224..249 → g=7
+      错误公式 g' = (k//2)//32 = k//64：
+        k=0..63 → g'=0（k=32..63 本应 g=1，错）
+        k=64..127 → g'=1（本应 g=2，错）… 最多只到 g'=3，永远访问不到 g=4..7。
+      nibble 位运算：packed=0xA5（q_even=5, q_odd=10）：
+        low  = 0xA5 & 0x0F = 5      （偶数 k）
+        high = (0xA5 >> 4) & 0x0F = 10（奇数 k）
+        若写成 `packed >> 4` 且 packed 被当作 int8（0xA5 = -91），
+        算术右移得到 -6，再 & 0x0F 才是 10 —— 少了 & 0x0F 就会污染数值。
+  - question: "W4A16 在端侧 GPU/NPU 上并没有 Int4 算力单元（计算前仍要反量化回 FP16 做 FMA），它凭什么还能比 FP16 推理快 2~3 倍？"
+    answer: |
+      因为 Decode 阶段的瓶颈不是算力而是 HBM 带宽：每生成一个 token 要把整层
+      权重从显存搬到 SM，W4A16 把权重体积压到 FP16 的 1/4（再加每 group 的
+      scale/zero 开销，实际约 1/3.6），同一带宽下单位时间能搬运的参数量提升
+      3~4 倍，decode 吞吐随之提升。反量化只需 2 条位运算 + 1 次 FMA，
+      相对一次 128-byte 的向量化 HBM 读取可以忽略不计；
+      被搬进 SM 的 4-bit 数据先在寄存器里解包就能直接参与 FFMA，
+      SM 的算力完全够用（GEMV 的算术强度只有 ~3 FLOP/byte）。
+    calculation: |
+      7B 模型 FP16 权重 ≈ 14 GB，单卡 335 GB/s 的端侧芯片读一遍 ≈ 42 ms/token
+      → 理论 ~24 token/s；W4 权重 ≈ 3.9 GB（含 scale/zero 约 +0.2 GB）
+      → 读一遍 ≈ 12 ms/token → 理论 ~80 token/s，约 3.4 倍。
+      以 N=K=4096 单层为例：FP16 权重 32 MB @335 GB/s = 95 μs；
+      W4 权重 8 MB + 2 MB 元数据 = 10 MB @335 GB/s = 30 μs → 3.2 倍。
+      注意 Prefill（batch 大、compute-bound）时 W4A16 的优势会大幅缩小，
+      因为此时瓶颈变成 tensor core 的 FP16 算力，反量化反而增加指令开销。
+
+mock_fit: ["T3", "T4"]
+tags: ["triton", "w4a16", "int4", "dequant", "gemv", "memory-bound", "bit-manipulation"]

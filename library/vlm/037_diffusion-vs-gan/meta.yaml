@@ -1,0 +1,23 @@
+id: VLM037
+slug: diffusion-vs-gan
+title: 扩散模型为什么比 GAN 好用？
+category: 生成与扩散
+section: 四、生成器
+difficulty: Easy
+tags: [扩散模型, GAN, 模式坍塌, 采样速度]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 扩散模型比 GAN 好用的核心：训练稳定、模式覆盖好
+  - 训练目标是回归式的去噪损失，没有 GAN 判别器与生成器对抗导致的训练崩溃和模式坍塌，能覆盖到长尾生成模式
+  - 代价是采样慢：原始 DDPM 要上千步，即便 DDIM 加速到几十步，仍比 GAN 单次前向慢一到两个数量级；一致性模型、蒸馏、流匹配的动机都来自这里
+follow_ups:
+  - question: 扩散模型的主要代价是什么，业界怎么应对？
+    answer: 主要代价是采样慢：原始 DDPM 要上千步，DDIM 加速到几十步仍比 GAN 慢一到两个数量级。后续的一致性模型、蒸馏和流匹配，动机都来自压缩采样步数、降低推理成本。
+  - question: GAN 的模式坍塌是什么，扩散为什么能避开？
+    answer: 模式坍塌指生成器只覆盖数据分布的部分模式、丢掉长尾样本；GAN 靠判别器与生成器对抗训练，容易训练崩溃或模式坍塌。扩散用回归式的去噪目标训练，不依赖对抗博弈，因此训练更稳、模式覆盖更好。
+related_items: []

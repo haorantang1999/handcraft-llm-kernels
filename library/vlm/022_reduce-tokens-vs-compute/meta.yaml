@@ -1,0 +1,24 @@
+id: VLM022
+slug: reduce-tokens-vs-compute
+title: 减 token 和减计算量是一回事吗？
+category: 视觉编码器
+section: 二、编码器
+difficulty: Medium
+tags: [Token压缩, 稀疏注意力, KV Cache, 成本]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 不是一回事，两者作用在不同环节：token 压缩在编码器之后，减少送进 LLM 的 token 数，直接降低 LLM 注意力开销与 KV Cache 占用
+  - 稀疏或窗口注意力作用在编码器内部，把注意力从 O(n²) 降到接近线性，缓解编码阶段算力压力，但最终 token 数一点没少
+  - token 压缩代价是可能把密集小目标的信息平均掉；实际取舍时优先做压缩，因为它同时省显存和时延
+  - 两者不冲突、可叠加：先让编码器用窗口注意力扛住高分辨率，再压缩输出 token 让 LLM 轻装上阵
+follow_ups:
+  - question: 为什么实际取舍时优先做 token 压缩？
+    answer: token 压缩直接减少送进 LLM 的 token 数，能同时降低 LLM 的注意力开销和 KV Cache 占用，显存与时延收益最直接；而窗口注意力只缓解编码阶段自身的算力压力，输出 token 数并未减少。
+  - question: 两者叠加的典型顺序是什么？
+    answer: 先让编码器内部改用窗口/稀疏注意力扛住高分辨率，把编码阶段的 O(n²) 压力降下来；再在编码器输出后做 token 压缩，减少送进 LLM 的序列长度。两步作用在不同环节，互不冲突。
+related_items: [T1-04, T1-05, T3-01]

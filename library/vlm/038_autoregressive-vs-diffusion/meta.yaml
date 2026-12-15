@@ -1,0 +1,23 @@
+id: VLM038
+slug: autoregressive-vs-diffusion
+title: 自回归生成和扩散生成在争什么？
+category: 生成与扩散
+section: 四、生成器
+difficulty: Hard
+tags: [自回归, 扩散, 离散化, 统一架构]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 争的是「离散化统一」还是「连续生成」两条假设
+  - 自回归路线把图像量化成离散 token，用同一个 Transformer 做理解与生成，架构彻底统一、可复用 LLM 全部训练工程经验；扩散路线认为图像信息密度远超文本，量化必然损失细节，而且逐 token 生成图像太慢
+  - 当前工业折中是混合路线：理解用连续视觉特征不量化，生成用扩散或流匹配；判断标准很实际——要统一架构选自回归，要生成质量和速度选扩散
+follow_ups:
+  - question: 为什么当前工业界普遍采用「理解用连续视觉特征、生成用扩散」的混合路线？
+    answer: 理解需要连续视觉特征避免量化损失，生成需要扩散/流匹配的细节质量与速度；统一自回归虽然架构优雅，但图像量化会损失细节、逐 token 生成又太慢，所以工业界选择按任务拆开用。
+  - question: 把图像离散成 token 走自回归统一架构，主要收益是什么？
+    answer: 同一个 Transformer 用下一个 token 预测同时做理解和生成，架构彻底统一；理解与生成能互相促进，还能复用 LLM 的全部训练工程经验，这是自回归路线最核心的吸引力。
+related_items: [T2-05]

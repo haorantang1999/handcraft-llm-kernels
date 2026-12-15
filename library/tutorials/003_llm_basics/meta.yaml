@@ -1,0 +1,13 @@
+id: DOC003
+slug: llm-basics
+title: 大模型 LLM 高频考点
+category: 大模型
+description: 从 Attention、位置编码、MHA/GQA/MLA 到训练、推理与对齐，按高频考点逐条梳理 LLM 面试必备原理，适合与 24 题手撕讲义交叉阅读。
+order: 3
+reading_min: 40
+source:
+  repo: Haotian14/Algorithm-Review-Handbook
+  path: docs/04-llm.md
+  license: MIT
+  commit: d96293cccfa40cf5bb3abf8f71bd6fbe94f2efcb
+  url: https://github.com/Haotian14/Algorithm-Review-Handbook/blob/main/docs/04-llm.md

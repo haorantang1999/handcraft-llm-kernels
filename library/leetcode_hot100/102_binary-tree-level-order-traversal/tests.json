@@ -1,0 +1,93 @@
+{
+  "core": [
+    {
+      "args": [
+        "tree:[3,9,20,null,null,15,7]"
+      ],
+      "expected": [
+        [
+          3
+        ],
+        [
+          9,
+          20
+        ],
+        [
+          15,
+          7
+        ]
+      ]
+    },
+    {
+      "args": [
+        "tree:[1]"
+      ],
+      "expected": [
+        [
+          1
+        ]
+      ]
+    },
+    {
+      "args": [
+        "tree:[]"
+      ],
+      "expected": []
+    },
+    {
+      "args": [
+        "tree:[1,2,3,4,5,6,7]"
+      ],
+      "expected": [
+        [
+          1
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          4,
+          5,
+          6,
+          7
+        ]
+      ]
+    },
+    {
+      "args": [
+        "tree:[1,2]"
+      ],
+      "expected": [
+        [
+          1
+        ],
+        [
+          2
+        ]
+      ]
+    }
+  ],
+  "acm": [
+    {
+      "input": "7\n3 9 20 null null 15 7\n",
+      "output": "3\n9 20\n15 7\n"
+    },
+    {
+      "input": "1\n1\n",
+      "output": "1\n"
+    },
+    {
+      "input": "0\n",
+      "output": "\n"
+    },
+    {
+      "input": "7\n1 2 3 4 5 6 7\n",
+      "output": "1\n2 3\n4 5 6 7\n"
+    },
+    {
+      "input": "3\n1 2 null\n",
+      "output": "1\n2\n"
+    }
+  ]
+}

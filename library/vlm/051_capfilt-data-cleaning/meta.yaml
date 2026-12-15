@@ -1,0 +1,24 @@
+id: VLM051
+slug: capfilt-data-cleaning
+title: CapFilt 是怎么清洗数据的？
+category: 基石模型
+section: 五、基石模型
+difficulty: Medium
+tags: [CapFilt, 数据清洗, Captioner, Filter, 自举]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - CapFilt = Captioner + Filter，解决网络图文对里文本质量太差的痛点（旁注常是文件名、广告、无关正文）
+  - Captioner 是图像描述模型，给每张图重新生成一条合成描述，替换或补充原始噪声文本；Filter 是图文匹配模型，逐条判断图加文本是否真配，不配的丢弃
+  - 两者先在人工标注数据上训练，再应用到网络数据上做清洗，得到高质量数据集后回来继续训模型
+  - 这是自举循环，每轮数据质量提升一点，后来成了多模态数据工程的通用范式
+follow_ups:
+  - question: 为什么说 CapFilt 是一个「自举循环」？
+    answer: Captioner 与 Filter 先在人工标注数据上训练，再拿去清洗网络数据，产出更高质量的数据集；清洗后的数据回来继续训练模型，模型再用于下一轮清洗，每轮数据质量都提升一点。
+  - question: Captioner 和 Filter 分别解决噪声的哪一面？
+    answer: Captioner 解决文本侧噪声：用图像描述模型重新生成合成描述，替换或补充文件名、广告等低质文本；Filter 解决对齐侧噪声：用图文匹配模型判断图与文本是否真配，把不配的样本丢弃。
+related_items: [T1-07]

@@ -1,0 +1,54 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "handcraft-llm-kernels"
+version = "0.1.0"
+description = "Local, AI-free handcrafted LLM kernel training & four-gate verification system"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "handcraft-llm-kernels" }]
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn>=0.27",
+    "pyyaml>=6.0",
+    "pytest>=7.4",
+    "rich>=13.7",
+    "pydantic>=2.5",
+]
+
+[project.optional-dependencies]
+gpu = [
+    "torch",
+    "triton; sys_platform != 'win32'",
+    "triton-windows; sys_platform == 'win32'",
+]
+dev = ["httpx>=0.27"]
+
+[project.scripts]
+hclk = "engine.cli:main"
+
+[tool.setuptools]
+packages = ["engine"]
+
+[tool.pytest.ini_options]
+testpaths = ["problems", "tests"]
+python_files = ["test_*.py", "test_suite.py"]
+addopts = "-q --tb=short --import-mode=importlib -p no:cacheprovider"
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.hclk]
+# Judging budgets. The wall-clock budget handed to the sandboxed child process is
+# wall_timeout = problem.time_limit_sec + startup_budget_sec (torch import is slow on
+# some machines). The child also self-reports compute-only elapsed time and turns the
+# verdict into TIMEOUT when the compute budget itself is exceeded.
+startup_budget_sec = 45
+cpu_timeout_sec = 15
+triton_timeout_sec = 40
+benchmark_repeats = 5

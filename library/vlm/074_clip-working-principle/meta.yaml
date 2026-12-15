@@ -1,0 +1,24 @@
+id: VLM074
+slug: clip-working-principle
+title: 请解释 CLIP 模型的工作原理。它是如何通过对比学习来连接图像和文本的？
+category: 综合面试
+section: §2 VLM 八股
+difficulty: Medium
+tags: [CLIP, 双编码器, 对比学习, InfoNCE, 零样本]
+source:
+  repo: QiZishi/Autumn-Recruitment-Tutorials-for-LLM
+  path: tutorials/extra_doc/LLM & VLM & Agent 面试问题总结.md
+  license: MIT
+  commit: 8583d1f8fee9e5cd7403faee9e58ee21f163b62c
+  url: https://github.com/QiZishi/Autumn-Recruitment-Tutorials-for-LLM/blob/main/tutorials/extra_doc/LLM%20%26%20VLM%20%26%20Agent%20%E9%9D%A2%E8%AF%95%E9%97%AE%E9%A2%98%E6%80%BB%E7%BB%93.md
+key_points:
+  - 双编码器架构：图像塔（ResNet 或 ViT）与文本塔（Transformer）各自把输入编码成高维向量
+  - 共享嵌入空间：图像与文本向量被投影到同一多模态空间，语义相似的图文向量彼此靠近
+  - 对比学习训练：一个批次含 N 对图文，对应文本是唯一正样本、其余 N-1 段文本为负样本（反之亦然）；用 InfoNCE 最大化正样本余弦相似度、最小化负样本相似度
+  - 经过 4 亿图文对训练，编码器学到高度泛化、语义丰富的特征，因而零样本图像分类表现出色
+follow_ups:
+  - question: CLIP 的负样本是怎么构造的？
+    answer: 在一个含 N 对图文的批次里，对任意一张图，它的对应文本是唯一正样本，批次中其余 N-1 段文本都是负样本；同理，对任一段文本，其余 N-1 张图也是它的负样本。目标就是拉高正样本余弦相似度、压低负样本。
+  - question: CLIP 为什么能直接做零样本分类？
+    answer: 大规模图文对比训练让编码器理解自然语言描述的视觉概念，图像与文本向量在同一共享空间可比；推理时把类别名组织成文本描述、编码后与图像向量比相似度、取最相似类别即可，无需微调或类别标注。
+related_items: [T1-07, T1-05]

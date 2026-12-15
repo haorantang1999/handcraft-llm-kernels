@@ -1,0 +1,23 @@
+id: VLM006
+slug: multimodal-task-taxonomy
+title: 多模态任务怎么分类？
+category: 基础概念
+section: 一、多模态的基本盘
+difficulty: Easy
+tags: [任务分类, 技术栈, 跨模态检索, 条件生成]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 按输入输出模态组合分四类：跨模态检索、视觉理解生成（VQA/图像描述/文档问答）、条件生成、多模态交互
+  - 技术栈完全不同：前两类靠编码器 + 映射器 + LLM 就够；条件生成必须引入生成器；多模态交互还要额外做流式与时延工程
+  - GUI Agent、实时语音视频助手属于多模态交互，实时性要求最高
+follow_ups:
+  - question: 为什么 GUI Agent 归入「多模态交互」而不是「视觉理解生成」？
+    answer: 它不只要求输出一段文本回答，而是要在图 + 文本（甚至语音）输入下实时给出动作并持续交互；技术栈上除了理解模型还要处理流式、时延与可打断，属于四类里工程最重的一类。
+  - question: 文档问答属于哪一类，它的难点和「技术栈不同」怎么对应？
+    answer: 属于视觉理解生成类，技术栈是编码器 + 映射器 + LLM；难点在细粒度定位与幻觉：文档 OCR、表格和小字都要求高分辨率与更少的视觉 token 压缩，需要动态分辨率、分块等工程配合。
+related_items: [T1-07]

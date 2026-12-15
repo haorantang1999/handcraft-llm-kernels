@@ -1,0 +1,61 @@
+{
+  "core": [
+    {
+      "args": [
+        "grid:[\"ABCE\",\"SFCS\",\"ADEE\"]",
+        "ABCCED"
+      ],
+      "expected": true
+    },
+    {
+      "args": [
+        "grid:[\"ABCE\",\"SFCS\",\"ADEE\"]",
+        "SEE"
+      ],
+      "expected": true
+    },
+    {
+      "args": [
+        "grid:[\"ABCE\",\"SFCS\",\"ADEE\"]",
+        "ABCB"
+      ],
+      "expected": false
+    },
+    {
+      "args": [
+        "grid:[\"A\"]",
+        "A"
+      ],
+      "expected": true
+    },
+    {
+      "args": [
+        "grid:[\"AB\",\"CD\"]",
+        "ABC"
+      ],
+      "expected": false
+    }
+  ],
+  "acm": [
+    {
+      "input": "3 4\nABCE\nSFCS\nADEE\nABCCED\n",
+      "output": "true\n"
+    },
+    {
+      "input": "3 4\nABCE\nSFCS\nADEE\nSEE\n",
+      "output": "true\n"
+    },
+    {
+      "input": "3 4\nABCE\nSFCS\nADEE\nABCB\n",
+      "output": "false\n"
+    },
+    {
+      "input": "1 1\nA\nA\n",
+      "output": "true\n"
+    },
+    {
+      "input": "2 2\nAB\nCD\nABC\n",
+      "output": "false\n"
+    }
+  ]
+}

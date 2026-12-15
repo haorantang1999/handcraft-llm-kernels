@@ -1,0 +1,48 @@
+id: LC155
+number: 155
+slug: min-stack
+title: 最小栈
+difficulty: Medium
+topics:
+- 栈
+- 设计
+pattern: 栈
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/min-stack/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#155
+freq:
+  rank: 64
+  value: 99
+  companies:
+  - 字节跳动
+  - 腾讯
+  - 阿里巴巴
+  - 快手
+  - 美团
+  - 百度
+  - 微软
+  - 虾皮
+core:
+  kind: ops
+  className: MinStack
+  ops:
+    constructor: []
+    methods:
+    - name: push
+      args:
+      - int
+      ret: void
+    - name: pop
+      args: []
+      ret: void
+    - name: top
+      args: []
+      ret: int
+    - name: getMin
+      args: []
+      ret: int
+compare: exact
+summary: 双栈：主栈存数据，辅助栈存当前最小值（单调不减），getMin 取辅助栈栈顶。时间 O(1) / 空间 O(n)。

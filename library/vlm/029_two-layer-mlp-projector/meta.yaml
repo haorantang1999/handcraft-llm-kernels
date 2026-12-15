@@ -1,0 +1,23 @@
+id: VLM029
+slug: two-layer-mlp-projector
+title: 为什么换成两层 MLP 就有提升？
+category: 映射器与对齐
+section: 三、映射器
+difficulty: Medium
+tags: [MLP, 非线性, LLaVA-1.5, 容量]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 关键是引入非线性：线性映射只能做旋转、缩放、升维，MLP 能在视觉特征空间里做更灵活的重组
+  - 两层就够：映射器的任务是跨空间投影而非学新任务——第一层变换、激活提供非线性、第二层输出目标维度，容量足够表达所需映射
+  - 再往上加层增益很小、参数线性增长，反而更容易在小数据上过拟合；LLaVA-1.5 消融验证线性→两层 MLP 稳定提升、继续加深收益递减
+follow_ups:
+  - question: 既然 MLP 比线性好，为什么不是层数越多越好？
+    answer: 映射器做的是跨空间投影，不是学习新任务；两层（变换 + 非线性 + 输出维度）容量已经足够。继续加深增益很小、参数线性增长，小数据上反而更容易过拟合，LLaVA-1.5 的消融也显示继续加深收益递减。
+  - question: 如果视觉塔解冻、图文数据量大幅增加，映射器还应该保持两层吗？
+    answer: 源答案强调两层 MLP 是经过消融的稳定选择，继续加深收益递减；联合训练后容量需求可能变化，是否加宽加深应以数据规模上的消融结果为准，而不是凭直觉堆层数，同时要防止映射器过拟合。
+related_items: [T1-06]

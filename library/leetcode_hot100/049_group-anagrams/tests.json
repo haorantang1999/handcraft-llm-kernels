@@ -1,0 +1,112 @@
+{
+  "core": [
+    {
+      "args": [
+        [
+          "eat",
+          "tea",
+          "tan",
+          "ate",
+          "nat",
+          "bat"
+        ]
+      ],
+      "expected": [
+        [
+          "eat",
+          "tea",
+          "ate"
+        ],
+        [
+          "tan",
+          "nat"
+        ],
+        [
+          "bat"
+        ]
+      ]
+    },
+    {
+      "args": [
+        [
+          ""
+        ]
+      ],
+      "expected": [
+        [
+          ""
+        ]
+      ]
+    },
+    {
+      "args": [
+        [
+          "a"
+        ]
+      ],
+      "expected": [
+        [
+          "a"
+        ]
+      ]
+    },
+    {
+      "args": [
+        [
+          "ab",
+          "ba",
+          "ab",
+          "ac"
+        ]
+      ],
+      "expected": [
+        [
+          "ab",
+          "ba",
+          "ab"
+        ],
+        [
+          "ac"
+        ]
+      ]
+    },
+    {
+      "args": [
+        [
+          "cab",
+          "bac",
+          "abc"
+        ]
+      ],
+      "expected": [
+        [
+          "cab",
+          "bac",
+          "abc"
+        ]
+      ]
+    }
+  ],
+  "acm": [
+    {
+      "input": "6\neat tea tan ate nat bat\n",
+      "output": "eat tea ate\ntan nat\nbat\n"
+    },
+    {
+      "input": "1\nhello\n",
+      "output": "hello\n"
+    },
+    {
+      "input": "3\naa bb cc\n",
+      "output": "aa\nbb\ncc\n"
+    },
+    {
+      "input": "4\nab ba ab ac\n",
+      "output": "ab ba ab\nac\n"
+    },
+    {
+      "input": "0\n",
+      "output": "\n"
+    }
+  ]
+}

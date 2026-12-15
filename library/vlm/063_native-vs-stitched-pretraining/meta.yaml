@@ -1,0 +1,24 @@
+id: VLM063
+slug: native-vs-stitched-pretraining
+title: 原生预训练和"缝合式"改装差在哪？
+category: 模型拆解
+section: 六、系列模型拆解
+difficulty: Hard
+tags: [原生预训练, 缝合式改装, 数据配比, 冻结策略]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 训练起点不同：改装路线从一个训好的 LLM 出发接视觉；原生路线从随机初始化开始让视觉和语言一起长
+  - 数据配比不同：改装路线训练数据几乎全是图文对、语言能力靠 LLM 原有；原生路线必须按比例混合大规模纯文本语料，否则语言能力会退化，这个配比是原生训练最关键的工程参数
+  - 冻结策略不同：改装路线大量冻结来省成本；原生路线全程全参数训练，视觉与语言才能在深层真正融合
+  - 选型：改装便宜、见效快、能复用最新 LLM，是绝大多数团队的现实选择；原生上限更高但需要千万级图文对 + 大规模纯文本 + 大量算力，建议从改装起步并逐步解冻
+follow_ups:
+  - question: 为什么原生预训练必须混合大规模纯文本语料，而改装路线不用？
+    answer: 原生路线全程全参数联合训练，如果训练数据几乎全是图文对，语言能力会被视觉目标冲坏、发生退化；所以必须按比例混入大规模纯文本，这个配比是原生训练最关键的工程参数。改装路线复用已训好的 LLM，语言能力靠原有权重即可。
+  - question: 什么团队适合直接做原生预训练？
+    answer: 除非有自有数据壁垒和充足算力（千万级图文对 + 大规模纯文本 + 大量算力），否则建议从改装起步并逐步解冻；原生上限更高，但成本与数据门槛也高得多，大多数团队的现实选择是改装。
+related_items: [T2-01, T2-02]

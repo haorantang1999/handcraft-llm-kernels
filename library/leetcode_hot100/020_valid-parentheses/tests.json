@@ -1,0 +1,62 @@
+{
+  "core": [
+    {
+      "args": [
+        "()"
+      ],
+      "expected": true
+    },
+    {
+      "args": [
+        "()[]{}"
+      ],
+      "expected": true
+    },
+    {
+      "args": [
+        "(]"
+      ],
+      "expected": false
+    },
+    {
+      "args": [
+        "([)]"
+      ],
+      "expected": false
+    },
+    {
+      "args": [
+        "{[]}"
+      ],
+      "expected": true
+    },
+    {
+      "args": [
+        ""
+      ],
+      "expected": true
+    }
+  ],
+  "acm": [
+    {
+      "input": "()\n",
+      "output": "true\n"
+    },
+    {
+      "input": "()[]{}\n",
+      "output": "true\n"
+    },
+    {
+      "input": "(]\n",
+      "output": "false\n"
+    },
+    {
+      "input": "([)]\n",
+      "output": "false\n"
+    },
+    {
+      "input": "(\n",
+      "output": "false\n"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+id: VLM018
+slug: whisper-encoder
+title: Whisper 编码器是什么结构？
+category: 视觉编码器
+section: 二、编码器
+difficulty: Medium
+tags: [Whisper, 梅尔频谱, 弱监督, 语音]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 输入是 80 维梅尔频谱图、按 30 秒窗口切段；编码器是一层卷积加 Transformer，解码器是自回归文本生成器
+  - 真正贡献不是架构，而是弱监督数据规模：68 万小时带噪网络音频，不做精细清洗，靠数据量盖过标注质量
+  - 训练目标是多任务序列到序列：转写、翻译、语种识别、时间戳预测共用一套解码器，用特殊 token 切任务
+  - 对噪声口音鲁棒，也让它成为好用的通用音频特征提取器，很多语音大模型直接拿它当前端
+follow_ups:
+  - question: Whisper 为什么对噪声和口音比较鲁棒？
+    answer: 它的训练数据是 68 万小时带噪网络音频，不做精细清洗，靠数据量盖过标注质量；模型在训练中见过大量真实噪声、口音和不同录音条件，因此对这类扰动更鲁棒。
+  - question: 为什么语音大模型喜欢直接用 Whisper 编码器当前端？
+    answer: Whisper 编码器已经学到对噪声口音鲁棒的通用音频特征，输出的是连续特征向量，适合做理解类任务，保留了声学细节；因此很多语音大模型不再从零训音频前端，而是直接复用它。
+related_items: [T1-03]

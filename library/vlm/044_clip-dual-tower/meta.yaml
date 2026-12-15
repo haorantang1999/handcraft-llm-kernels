@@ -1,0 +1,23 @@
+id: VLM044
+slug: clip-dual-tower
+title: CLIP 为什么做成双塔而不是单塔？
+category: 基石模型
+section: 五、基石模型
+difficulty: Medium
+tags: [双塔, 离线索引, 跨模态检索, 单塔]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 双塔能离线索引，单塔做不到：图像向量只依赖图像、文本向量只依赖文本，可提前把所有图片编码好存进向量库，检索时只编码查询再做近邻搜索，规模上亿也没问题
+  - 单塔在编码阶段就让图文交互，表达能力强得多，但每对图文都得现场联合前向一次，检索等于要对全库跑 N 次前向，完全不可行
+  - 业界做法是按任务分槽：检索用双塔，理解和推理用融合式 MLLM；CLIP 的价值在于给出了一套够好且可索引的表示，而不是最强的理解能力
+follow_ups:
+  - question: 单塔模型为什么做不了大规模检索？
+    answer: 单塔在编码阶段就做图文交互，图像向量依赖具体查询文本，无法提前把图片编码入库；检索时只能对全库逐对现场前向，等于跑 N 次联合前向，规模上完全不可行。
+  - question: 既然单塔理解能力更强，为什么检索不用单塔？
+    answer: 检索的核心约束是索引规模与延迟：双塔可以离线编码全库、在线只编码查询做近邻搜索；单塔表达强但无法离线索引。因此业界按任务分槽，检索用双塔，理解与推理用融合式 MLLM。
+related_items: [T1-07, T1-03]

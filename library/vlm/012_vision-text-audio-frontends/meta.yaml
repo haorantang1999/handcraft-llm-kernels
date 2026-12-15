@@ -1,0 +1,24 @@
+id: VLM012
+slug: vision-text-audio-frontends
+title: 视觉、文本、音频三条前端链路分别怎么走？
+category: 视觉编码器
+section: 二、编码器
+difficulty: Medium
+tags: [预处理, Patch, Tokenizer, 梅尔频谱]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 共同点：都要先把连续信号离散化，再用 Transformer 建模长距离依赖；差异全在前置预处理
+  - 视觉：图像切 16×16 patch、线性投影成 token；视频还要帧采样并把多帧 token 拼起来
+  - 文本：Tokenizer 分词直接进 Transformer；多模态里通常直接复用 LLM 自己的文本能力，不单独建编码器
+  - 音频：关键一步是把波形转成梅尔频谱图，使其变成二维「图像」，复用视觉编码器的思路
+follow_ups:
+  - question: 为什么音频前端要先转梅尔频谱，而不是直接把波形送进 Transformer？
+    answer: 波形是一维连续信号，直接建模既长又难；转成梅尔频谱图后它变成一张二维「图像」，可以复用视觉编码器那套卷积 + Transformer 思路，同时把高频细节压成更紧凑的时频表示。
+  - question: 视频前端比图像前端多做了哪一步？
+    answer: 多一步帧采样：从视频中抽若干帧，每帧仍按图像切 patch 编码，再把多帧的 token 拼起来送进后续模型；帧数、采样策略和位置编码共同决定时序信息能保留多少。
+related_items: [T1-05, T0-03]

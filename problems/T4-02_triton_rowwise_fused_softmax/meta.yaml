@@ -1,0 +1,131 @@
+id: T4-02
+track: T4
+slug: triton_rowwise_fused_softmax
+title: "Triton 融合算子：单次驻留 SRAM 的 Row-wise Fused Softmax"
+difficulty: Medium
+time_limit_min: 30
+requires_grad: false
+requires_cuda: true
+
+signature: "def triton_fused_softmax(x: torch.Tensor) -> torch.Tensor"
+
+banned_calls:
+  - F.softmax
+  - torch.softmax
+
+core_formula: |
+  对每一行 r（行内最后一个维度为 softmax 轴，长度 N）：
+      m_r = max_j x[r, j]
+      y[r, j] = exp(x[r, j] - m_r) / sum_k exp(x[r, k] - m_r)
+
+  Kernel 语义（一个 program 处理一整行，整行驻留寄存器/SRAM）：
+      row     = program_id(0)
+      cols    = arange(0, BLOCK_SIZE)              # BLOCK_SIZE = next_power_of_2(N)
+      mask    = cols < N
+      x       = tl.load(x_ptr + row * N + cols, mask=mask, other=-inf)   # 关键！
+      x       = x - tl.max(x, axis=0)              # 数值稳定（防止 exp 上溢）
+      num     = tl.exp(x)
+      denom   = tl.sum(num, axis=0)
+      y       = num / denom
+      tl.store(out_ptr + row * N + cols, y, mask=mask)
+
+  两个铁律：
+  1) BLOCK_SIZE 必须是 next_power_of_2(N)，被掩掉的越界列填充值必须是 -inf
+     （若填 0.0，exp(0)=1 会被算进分母，非 2 次幂列宽下整行概率全部错掉）；
+  2) 必须先减去行最大值再做 exp（否则大 logits 直接 exp 溢出成 Inf/NaN）。
+
+io_contract:
+  inputs:
+    - name: x
+      shape: "[M, N]（行优先；最后一维 N 是 softmax 归一化轴）"
+      dtype: "float32 / float16 / bfloat16"
+      note: "N 可为任意正整数（如 1300，不是 2 的幂）；必须支持非连续输入"
+  outputs:
+    - name: y
+      shape: "[M, N]"
+      dtype: "与 x 严格一致"
+      note: "每行和必须为 1（fp32 容差内），不允许 NaN/Inf"
+
+roofline: |
+  单趟 softmax 每个元素 ≈ 5 FLOP（一次 max 归约、一次 exp、一次 add 归约、一次除法），
+  FP16 下访存 2 bytes 读 + 2 bytes 写 = 4 bytes/element，算术强度 ≈ 1.25 FLOP/byte。
+  H100 的拐点约 80 FLOP/byte，因此是纯 Memory-bound：性能上限 = (读+写) / HBM 带宽。
+
+  与原生 PyTorch 对比（M x N = 4096 x 4096，FP16，单张量 33.55 MB）：
+    - `x.max(-1)`（读 1 遍 + 写 1 列小张量）
+    - `x - max`（读 1 + 写中间张量 1）
+    - `exp`（读 1 + 写 1）
+    - `sum(-1)` 与除法（再读 2 + 写 1）
+    合计约 6~7 次全量访存 ≈ 235 MB；
+    - 融合 Triton kernel 只有 读 33.55 + 写 33.55 = 67.1 MB，
+      在 3.35 TB/s 的 H100 上理论下限 ≈ 20 μs，且中间张量完全不落 HBM。
+
+edge_cases:
+  - "列数 N 不是 2 的整数次幂（如 N=1300，需使用 triton.next_power_of_2(N) 作为 BLOCK_SIZE）"
+  - "被 Mask 掉的越界填充列默认值必须设为 -float('inf') 而非 0.0，否则 exp(0)=1 会污染分母"
+  - "极大幅值 logits（|x| ~ 1e4）必须先减去行最大值，否则 exp 上溢为 Inf/NaN"
+  - "全 0 行必须退化为均匀分布 1/N，且行和严格为 1"
+  - "非连续输入张量（transpose 视图）必须支持"
+  - "输出 dtype 必须与输入严格一致，行和必须为 1"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "越界填充值写成 other=0.0：exp(0)=1 污染了所有非 2 次幂列宽的分母"
+    root_cause: |
+      `tl.load(..., mask=cols < N, other=0.0)` 把 N 到 BLOCK_SIZE-1 之间的越界列填成 0。
+      减完行最大值后这些列变成 exp(-m_r)，被 `tl.sum` 计入分母，分母被虚增
+      (BLOCK_SIZE - N) * exp(-m_r)。于是整行概率整体偏小，但每行和仍是 1 的一部分
+      （softmax 形状没变、只是幅值缩小），不会报错。
+      N 恰好是 2 的幂时 mask 全为真、没有填充列，所以常规用例完全正确。
+    symptom: "非 2 次幂列宽（如 N=1300）时所有输出概率整体偏小约 (BLOCK-N)/BLOCK，行和 < 1"
+    detection: "Gate 3 的 prime 用例（N=1300）前向数值不匹配 → NUMERICAL_FAIL"
+  - variant: 2
+    file: buggy_2.py
+    title: "漏写减行最大值：大 logits 直接 exp 上溢为 Inf，输出变 NaN"
+    root_cause: |
+      kernel 直接 `num = tl.exp(x)` 再做归一化，漏掉了 `x = x - tl.max(x, axis=0)`。
+      数学上两者等价（exp 的平移不变性），普通 N(0,1) 输入下结果与参考一致；
+      但当 logits 达到 1e3 量级时 exp(x) 在 float32 中直接溢出为 +Inf，
+      denom = Inf，Inf/Inf = NaN。代码不报错，只是输出整片 NaN。
+    symptom: "大幅值 logits 输入下输出为 NaN（小数值输入下完全正常）"
+    detection: "Gate 3 的 degenerate 用例（|x|~1e4）出现 NaN，被 post_check 的有限性断言拦截 → NUMERICAL_FAIL"
+
+defense_qa:
+  - question: "当单行序列长度 S 极其巨大（例如 128K，超出单个 SM 的 SRAM 容量上限，无法一次装进一个 BLOCK_SIZE）时，这个 Kernel 应该如何演进？"
+    answer: |
+      单 block fused softmax 要求整行驻留寄存器/SRAM（Triton 的 BLOCK_SIZE 上限一般是
+      65536 个元素，且 shared memory 只有 100~228 KB/SM），128K 行长度必然放不下。
+      演进路线就是 FlashAttention 第一阶段的 Online Softmax（见 T3-01）：
+      1) 沿行方向分块（tile），每块只装入 BLOCK_SIZE 个元素；
+      2) 在线维护 running_max m、running_sum l，并对已累积的 exp 和做重缩放：
+             m_new = max(m_old, block_max)
+             l_new = l_old * exp(m_old - m_new) + sum(exp(x_block - m_new))
+      3) 第一趟算出最终 (m, l) 后，第二趟（或不重算的 online 版本）再沿行分块
+         计算 exp(x - m)/l 并写出，整行从不一次性驻留。
+      4) 对 Decode 场景（S 很大但只有一行），通常直接走 streaming 归约甚至
+         把 softmax 融进 attention 的 kernel，根本不会单独调用 softmax。
+    calculation: |
+      Triton 官方 softmax 教程的限制：BLOCK_SIZE 每行元素数上限约 65536；
+      SM 的 shared memory 在 H100 上是 228 KB/SM；FP32 一行 128K 需要 128K*4 = 512 KB
+      仅存 x 就超过 SRAM 上限（还不算 num/denom 两份中间量）。
+      分块后每块 1024 个元素只需 1024*4 = 4 KB，SM 可同时驻留多个 block；
+      额外代价是每行至少 2 趟 HBM 读（若重算再 +1 趟），
+      但仍远小于「物化 [S,S] attention 矩阵」的 O(S^2) 显存。
+  - question: "为什么 softmax 一定要先减行最大值？exp 的平移不变性在数学上不是让这个减法可有可无吗？"
+    answer: |
+      数学上 exp(x - m) 与 exp(x) 只差一个常数因子，归一化后完全一样；
+      但浮点数的指数范围是有限的：float32 的 exp 在 x > ~88.7 时上溢为 Inf，
+      x < -87.3 时下溢为 0。FP16 更窄（exp 上溢阈值约 11）。
+      如果不减最大值，只要某个 logit 达到 1e3，`exp(1000)` 就是 Inf，
+      后续 Inf/Inf 得到 NaN。减去 m 之后自变量最大值为 0，exp ∈ (0, 1]，
+      分母至少为 1（最大元素贡献 exp(0)=1），既不会上溢，也不会被全部下溢清零。
+    calculation: |
+      float32: log(FLT_MAX) = log(3.4028235e38) ≈ 88.72 -> x > 88.72 时 exp(x)=Inf；
+               下溢阈值 log(FLT_MIN_normal) = log(1.17549435e-38) ≈ -87.34。
+      float16: log(65504) ≈ 11.09 -> 仅 |x|>11 就出问题。
+      例：x = [1e3, 0]，不减法：exp(1e3)=Inf，sum=Inf，Inf/Inf=NaN；
+          减最大值：m=1e3，exp([0, -1e3]) = [1, 0]，结果 [1, 0]，完全稳定。
+
+mock_fit: ["T1", "T3"]
+tags: ["triton", "softmax", "reduction", "numerical-stability", "memory-bound"]

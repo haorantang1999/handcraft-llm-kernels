@@ -1,0 +1,24 @@
+id: VLM008
+slug: multimodal-instruction-tuning
+title: 微调阶段在做什么？
+category: 基础概念
+section: 一、多模态的基本盘
+difficulty: Easy
+tags: [指令微调, SFT, LoRA, DPO]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 目标从「会描述」变成「会对话」：把「图像、指令、回答」三元组喂进去做监督微调
+  - 微调数据规模通常比预训练小两三个数量级
+  - 参数效率上普遍用 LoRA，或只训映射器加 LLM 的部分层
+  - SFT 之后常接一轮 DPO 或带可验证奖励的 RL，用来压幻觉、提升推理链质量
+follow_ups:
+  - question: 为什么多模态 SFT 的数据量可以比预训练小两三个数量级？
+    answer: 预训练要建立视觉与语言的通用对齐，覆盖广；SFT 是在已对齐的基础上教模型按指令使用视觉信息，复用 LLM 已有的语言、知识和对话能力，所以只需要规模小得多的「图像 + 指令 + 回答」三元组。
+  - question: SFT 之后为什么还要 DPO 或 RL？
+    answer: SFT 只模仿标准答案，难以系统压低幻觉和提升推理链质量；DPO 或带可验证奖励的 RL 能对幻觉样本做负向偏好优化、用规则或代码判分奖励，在可验证任务上进一步优化推理质量。
+related_items: [T2-01, T2-02, T2-03]

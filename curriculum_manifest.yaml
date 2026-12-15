@@ -1,0 +1,427 @@
+version: "1.0"
+project: "handcraft-llm-kernels"
+tracks:
+  - id: "T0"
+    name: "AI Infra 工程与高频数据结构 (保底过一面编码关)"
+  - id: "T1"
+    name: "VLM 多模态与 Transformer 核心架构"
+  - id: "T2"
+    name: "大模型后训练 (SFT / LoRA / RL) 与解码采样"
+  - id: "T3"
+    name: "端侧量化位运算与算法级推理加速"
+  - id: "T4"
+    name: "Triton 融合算子破冰 (GPU 实测)"
+
+problems:
+  # ==================== TRACK 0: AI INFRA DATA STRUCTURES ====================
+  - id: "T0-01"
+    track: "T0"
+    slug: "lru_kv_block_evictor"
+    title: "O(1) LRU Cache (模拟 Prefix KV Cache 块驱逐器)"
+    difficulty: "Medium"
+    time_limit_min: 20
+    requires_grad: false
+    requires_cuda: false
+    banned_calls: ["OrderedDict", "functools.lru_cache"]
+    signature: "class LRUKVCache: __init__(self, capacity: int); get(self, block_hash: int) -> int; put(self, block_hash: int, physical_block_id: int) -> Optional[int]"
+    edge_cases: ["capacity=1 连续覆写", "重复 put 相同 key 更新值并移至队头", "get 命中后刷新最近访问顺序并返回被驱逐的旧 physical_block_id"]
+    silent_bugs:
+      - "更新已存在 key 时忘记将其移动到双向链表头部，导致热点块被错误驱逐"
+      - "删除链表尾部节点时忘记同步删除哈希表中的旧 key，造成容量统计泄漏"
+    defense_questions:
+      - "在 vLLM 的 PagedAttention Prefix Caching 中，如果某个 KV Block 引用计数 ref_count 大于 0，LRU 驱逐器应该如何改造？"
+
+  - id: "T0-02"
+    track: "T0"
+    slug: "streaming_topk_minheap"
+    title: "手写最小堆实现流式 Top-K Token 筛选"
+    difficulty: "Medium"
+    time_limit_min: 20
+    requires_grad: false
+    requires_cuda: false
+    banned_calls: ["heapq", "sort", "sorted", "torch.topk", "np.argpartition"]
+    signature: "def streaming_topk(scores: list[float], token_ids: list[int], k: int) -> list[tuple[float, int]]"
+    edge_cases: ["k 大于词表长度", "存在相同 score 时按 token_id 升序保持确定性输出", "k=1 退化场景"]
+    silent_bugs:
+      - "sift_down 下沉时只比较了左子节点而漏掉右子节点更小的情况"
+      - "相同分数未做二级 tie-breaker 比较导致输出顺序不稳定"
+    defense_questions:
+      - "词表大小 V=152000，取 Top-50，维护大小为 K 的最小堆时间复杂度是多少？相比全排序快多少？"
+
+  - id: "T0-03"
+    track: "T0"
+    slug: "bpe_tokenizer_merge"
+    title: "手写 Byte-Pair Encoding (BPE) 词表训练与编码循环"
+    difficulty: "Medium"
+    time_limit_min: 25
+    requires_grad: false
+    requires_cuda: false
+    banned_calls: ["tiktoken", "tokenizers", "transformers"]
+    signature: "def train_and_encode_bpe(corpus: list[str], num_merges: int, text: str) -> list[int]"
+    edge_cases: ["连续三个相同字符如 'aaa' 合并时不可重复重叠计数", "编码阶段必须严格按照 merge 优先级顺序而非贪心最长匹配"]
+    silent_bugs:
+      - "encode 阶段按当前序列从左到右单趟替换而非按最高优先级 pair 顺序合并，导致分词结果与标准 BPE 不一致"
+      - "重叠字符对 'aaaa' 被错误合并或漏计频次"
+    defense_questions:
+      - "为什么多模态大模型在接入离散图像 Tokenizer (VQ-VAE tokens) 时只需扩展 Embedding 矩阵而无需改动 BPE 合并逻辑？"
+
+  - id: "T0-04"
+    track: "T0"
+    slug: "left_padding_batch_collator"
+    title: "自回归推理 Left-Padding 动态组批与 Position IDs 构造器"
+    difficulty: "Easy"
+    time_limit_min: 15
+    requires_grad: false
+    requires_cuda: false
+    banned_calls: ["pad_sequence", "DataCollator"]
+    signature: "def collate_for_generation(sequences: list[list[int]], pad_token_id: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]"
+    edge_cases: ["Batch 内包含长度为 1 和长度完全相等的序列", "返回 input_ids, attention_mask 以及跳过左侧 pad 严格从 0 递增的 position_ids"]
+    silent_bugs:
+      - "误用训练常用的 Right-Padding，导致批量自回归生成时最后一个位置取到的是 pad_token 的 logits"
+      - "Left-Padding 后直接用 torch.arange(max_len) 作为 position_ids，导致有效首 token 的 RoPE 旋转角度随 batch 内最长序列变化而漂移"
+    defense_questions:
+      - "为什么 SFT 训练通常可以用 Right-Padding，而 Batch 批量自回归 Decode 必须用 Left-Padding（或 Continuous Batching）？"
+
+  # ==================== TRACK 1: VLM & TRANSFORMER ARCHITECTURE ====================
+  - id: "T1-01"
+    track: "T1"
+    slug: "rmsnorm_and_swiglu"
+    title: "混合精度安全版 RMSNorm 与 SwiGLU 前馈网络"
+    difficulty: "Easy"
+    time_limit_min: 20
+    requires_grad: true
+    requires_cuda: false
+    banned_calls: ["F.rms_norm", "nn.RMSNorm", "F.silu"]
+    signature: "class RMSNormSwiGLUBlock(nn.Module): forward(self, x: torch.Tensor) -> torch.Tensor"
+    edge_cases: ["BF16/FP16 大数值输入（如 1e3）平方求均值不溢出", "非连续输入张量", "手写 silu(x) = x * torch.sigmoid(x)"]
+    silent_bugs:
+      - "在 FP16 输入下直接计算 x.pow(2).mean(-1) 未先转为 float32，导致大激活值平方溢出为 Inf"
+      - "计算完 FP32 归一化后，先转回 FP16 再乘 FP32 权重，或输出 dtype 未还原为原始输入 dtype"
+    defense_questions:
+      - "为什么 LLaMA / Qwen 系列把传统 FFN 的隐藏层维度从 4d 调整为约 8/3 d（并对齐到 128/256 的倍数）？参数量与算力如何配平？"
+
+  - id: "T1-02"
+    track: "T1"
+    slug: "rope_1d_and_2d_vision"
+    title: "1D 文本 RoPE 与 2D 动态分辨率视觉 RoPE"
+    difficulty: "Medium"
+    time_limit_min: 30
+    requires_grad: true
+    requires_cuda: false
+    banned_calls: []
+    signature: "def apply_2d_rope(q: torch.Tensor, k: torch.Tensor, grid_hw: tuple[int, int], base: float = 10000.0) -> tuple[torch.Tensor, torch.Tensor]"
+    edge_cases: ["非正方形特征图如 H=13, W=19", "q 和 k 的 head 数不相等 (GQA 场景: H_q=8, H_kv=2)", "rotate_half 正负号与通道切分对齐"]
+    silent_bugs:
+      - "将 H 和 W 的频率直接相加而非将 head_dim 前半部分分配给 H 坐标、后半部分分配给 W 坐标独立旋转"
+      - "频率幂指数写成了 arange(0, D) / D 而非 arange(0, D, 2) / D，导致高频分量错误衰减"
+    defense_questions:
+      - "在 Qwen2-VL / M-RoPE 这类原生动态分辨率 VLM 中，2D/3D RoPE 如何保证拼接文本 Token 后位置索引平滑过渡？"
+
+  - id: "T1-03"
+    track: "T1"
+    slug: "causal_gqa_attention"
+    title: "带 Causal Mask 的 Grouped-Query Attention (GQA)"
+    difficulty: "Medium"
+    time_limit_min: 25
+    requires_grad: true
+    requires_cuda: false
+    banned_calls: ["F.scaled_dot_product_attention", "nn.MultiheadAttention"]
+    signature: "class CausalGQA(nn.Module): forward(self, x: torch.Tensor, attention_mask: Optional[torch.Tensor] = None) -> torch.Tensor"
+    edge_cases: ["H_q=8, H_kv=2 分组复制顺序严格对齐 (repeat_interleave 而非 tile repeat)", "序列长度 S=1", "Causal Mask 与 Padding Mask 叠加"]
+    silent_bugs:
+      - "对 KV 头扩展时使用了 kv.repeat(1, 4, 1, 1) 而非 repeat_interleave，导致 Q 头与错误的 KV 组配对"
+      - "transpose 后直接调用 .view(B, S, -1) 而漏写 .contiguous()，在反向传播或特定步长下崩溃；或缩放因子漏除 sqrt(head_dim)"
+    defense_questions:
+      - "计算题：7B 模型 32 层，hidden_size=4096，H_q=32，H_kv=4，FP16 精度下上下文长度 8192 时，单个请求的 KV Cache 占用多少 MB 显存？"
+
+  - id: "T1-04"
+    track: "T1"
+    slug: "kv_cache_prefill_and_decode"
+    title: "支持 Prefill 与增量 Decode 的 KV Cache 自回归注意力"
+    difficulty: "Hard"
+    time_limit_min: 30
+    requires_grad: false
+    requires_cuda: false
+    banned_calls: ["F.scaled_dot_product_attention"]
+    signature: "def forward_with_kv_cache(q_proj, k_proj, v_proj, o_proj, x: torch.Tensor, past_kv: Optional[tuple[torch.Tensor, torch.Tensor]], rope_fn) -> tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]"
+    edge_cases: ["先跑一次 S_prefill=11，再连续跑 5 步 S_decode=1，最终输出必须与一次性跑 S=16 全序列逐位在 1e-5 内完全等价"]
+    silent_bugs:
+      - "在缓存 K 之前未施加 RoPE，或对历史已旋转过的 past_k 在拼接后又重复施加了一次 RoPE"
+      - "Chunked Prefill (即 past_len > 0 且 cur_len > 1) 时，Causal Mask 构造为正方形 [cur_len, cur_len] 而非矩形 [cur_len, past_len + cur_len] 的右对齐下三角掩码"
+    defense_questions:
+      - "为什么 Prefill 阶段通常是 Compute-bound（算力受限），而逐 Token Decode 阶段是极度的 Memory-bound（显存带宽受限）？"
+
+  - id: "T1-05"
+    track: "T1"
+    slug: "vit_patch_and_pixel_shuffle"
+    title: "ViT 纯张量 Patch Embedding 与端侧 VLM 4x Pixel Shuffle 视觉压缩器"
+    difficulty: "Medium"
+    time_limit_min: 25
+    requires_grad: true
+    requires_cuda: false
+    banned_calls: ["nn.Conv2d", "nn.PixelUnshuffle", "F.pixel_unshuffle", "einops"]
+    signature: "def patchify_and_downsample(images: torch.Tensor, patch_size: int, proj_weight: torch.Tensor, scale_factor: int = 2) -> torch.Tensor"
+    edge_cases: ["将 [B, C, H, W] 纯靠 reshape+permute 切成 patches 线性映射后，再将相邻 2x2 视觉 Token 在空间上合并为 1 个 4D 通道的压缩 Token"]
+    silent_bugs:
+      - "reshape 与 permute 顺序写反（如把 [H//P, P, W//P, P] 直接展平而未先交换 P 与 W//P），导致切出来的图像块空间纹理错乱但维度完全合法"
+      - "2x2 Pixel Unshuffle 空间下采样时行主序与列主序颠倒，破坏相邻 Patch 的局部空间拓扑"
+    defense_questions:
+      - "端侧 VLM（如 InternVL / Qwen-VL / SmolVLM）为什么普遍使用 Pixel Shuffle 将视觉 Token 数量减少 75%，相比 Q-Former 或 AvgPool 有什么优势？"
+
+  - id: "T1-06"
+    track: "T1"
+    slug: "multimodal_gated_cross_projector"
+    title: "多模态对齐 MLP Projector 与 Flamingo 式 tanh-Gated Cross-Attention"
+    difficulty: "Medium"
+    time_limit_min: 25
+    requires_grad: true
+    requires_cuda: false
+    banned_calls: ["F.scaled_dot_product_attention", "nn.MultiheadAttention"]
+    signature: "class GatedMultimodalCrossAttn(nn.Module): forward(self, text_tokens: torch.Tensor, vision_tokens: torch.Tensor, vision_mask: Optional[torch.Tensor] = None) -> torch.Tensor"
+    edge_cases: ["可学习门控参数 alpha 初始化为 0 时，初始模块输出必须恒等于恒等残差 text_tokens", "文本序列与视觉 Token 数量不同 (S_txt != S_vis)"]
+    silent_bugs:
+      - "Cross-Attention 中误对 [S_txt, S_vis] 施加了语言模型的下三角 Causal Mask，导致靠前的文本 Token 无法看到整张图像的下半部分 Patch"
+      - "Q、K、V 来源搞反（误用 vision_tokens 做 Query，导致输出序列长度变成 S_vis 而无法与 text_tokens 做残差相加）"
+    defense_questions:
+      - "为什么在冻结预训练 LLM 插入多模态 Cross-Attention 层时，要把门控标量初始化为 0（tanh(0) = 0）？"
+
+  - id: "T1-07"
+    track: "T1"
+    slug: "clip_symmetric_infonce_loss"
+    title: "带可学习温度系数截断的对称 CLIP InfoNCE 对比学习 Loss"
+    difficulty: "Easy"
+    time_limit_min: 20
+    requires_grad: true
+    requires_cuda: false
+    banned_calls: []
+    signature: "def clip_infonce_loss(image_embeds: torch.Tensor, text_embeds: torch.Tensor, logit_scale: torch.Tensor) -> torch.Tensor"
+    edge_cases: ["未归一化输入特征需先做 L2 归一化（加 eps 防零向量 NaN）", "logit_scale 为 log 空间参数，exp 后上限必须 clamp 到 100.0", "图文双向交叉熵取平均"]
+    silent_bugs:
+      - "忘记对 image_embeds 和 text_embeds 先做 L2 Normalize，导致内积随特征模长暴涨引起 Softmax 梯度消失"
+      - "只计算了 Image-to-Text 单向交叉熵而漏掉了 Text-to-Image 转置方向的对称项"
+    defense_questions:
+      - "SigLIP 将 CLIP 的 InfoNCE Softmax Loss 替换成了成对 Sigmoid Loss，在大规模多卡分布式对比学习训练中解决了什么通信与显存痛点？"
+
+  # ==================== TRACK 2: POST-TRAINING & RL & SAMPLING ====================
+  - id: "T2-01"
+    track: "T2"
+    slug: "masked_sft_causal_ce_loss"
+    title: "多轮对话 SFT Shift-Logits 交叉熵 Loss (手写 LogSumExp 数值稳定版)"
+    difficulty: "Medium"
+    time_limit_min: 20
+    requires_grad: true
+    requires_cuda: false
+    banned_calls: ["F.cross_entropy", "nn.CrossEntropyLoss", "F.log_softmax"]
+    signature: "def causal_sft_loss(logits: torch.Tensor, labels: torch.Tensor, ignore_index: int = -100) -> torch.Tensor"
+    edge_cases: ["严格执行 logits[..., :-1, :] 与 labels[..., 1:] 错位预测对齐", "某个样本全部为 ignore_index=-100 时返回 0.0 而非除零产生 NaN", "Logits 含极值 [-1000, 1000]"]
+    silent_bugs:
+      - "分母除以了总 Token 数 (B * (S-1)) 而非有效非 -100 Token 的数量，导致 Prompt 越长有效学习率被隐式稀释得越小"
+      - "忘记做 :-1 和 1: 的 Shift 错位，导致模型在训练第 t 个位置预测第 t 个输入自身（Loss 瞬间降为 0 的经典泄露事故）"
+    defense_questions:
+      - "在多轮图文 VLM SFT 微调中，图像 Patch 位置和 User Prompt 位置的 labels 应该设为什么？哪些位置真正参与梯度回传？"
+
+  - id: "T2-02"
+    track: "T2"
+    slug: "lora_linear_with_merge"
+    title: "LoRA 低秩适配线性层（初始化、冻结控制与推理无损权重合并/卸载）"
+    difficulty: "Medium"
+    time_limit_min: 25
+    requires_grad: true
+    requires_cuda: false
+    banned_calls: ["peft"]
+    signature: "class LoRALinear(nn.Module): forward(self, x: torch.Tensor) -> torch.Tensor; merge(self) -> None; unmerge(self) -> None"
+    edge_cases: ["初始化时 lora_B 全 0 保证 step=0 输出与原 Linear 完全相等", "基座 weight.requires_grad 必须为 False", "重复调用 merge() 具有幂等保护不可二次叠加权重", "merge 后前向输出与未 merge 前向输出在 1e-5 内对齐"]
+    silent_bugs:
+      - "合并权重时矩阵维度转置写反（nn.Linear 的 weight 形状是 [out_features, in_features]，注意 lora_B @ lora_A 的排列顺序）或漏乘 alpha / r 缩放因子"
+      - "连续调用两次 merge() 未检查 self.merged 状态标志，导致增量权重被双倍叠加破坏模型输出"
+    defense_questions:
+      - "如果对 W4A16 量化后的基座模型做 QLoRA 微调，推理时还能直接把 FP16 的 LoRA 权重无损 merge 回 Int4 权重里吗？为什么？"
+
+  - id: "T2-03"
+    track: "T2"
+    slug: "dpo_preference_loss"
+    title: "Direct Preference Optimization (DPO) 偏好对齐 Loss 与隐式奖励计算"
+    difficulty: "Medium"
+    time_limit_min: 25
+    requires_grad: true
+    requires_cuda: false
+    banned_calls: ["trl"]
+    signature: "def compute_dpo_loss(policy_chosen_logps: torch.Tensor, policy_rejected_logps: torch.Tensor, ref_chosen_logps: torch.Tensor, ref_rejected_logps: torch.Tensor, beta: float = 0.1) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]"
+    edge_cases: ["使用 F.logsigmoid 保证大负值时不出现 log(0) 下溢", "ref_logps 不得携带梯度", "同时返回 loss, chosen_rewards, rejected_rewards"]
+    silent_bugs:
+      - "手写 -torch.log(torch.sigmoid(x)) 而非 -F.logsigmoid(x)，当 margin 极负时 sigmoid 下溢为 0 导致 loss 变成 Inf/NaN"
+      - "对数比相减符号写反（误写成 ref - policy 而非 policy - ref），导致模型朝着劣化回答的方向反向优化"
+    defense_questions:
+      - "DPO 训练中经常观察到 chosen 和 rejected 的对数概率同时下降（只是 rejected 降得更快），原因是什么？工程上如何缓解？"
+
+  - id: "T2-04"
+    track: "T2"
+    slug: "grpo_group_advantage_and_kl"
+    title: "GRPO 组内相对优势函数与无偏 Schulman KL 惩罚项"
+    difficulty: "Hard"
+    time_limit_min: 30
+    requires_grad: true
+    requires_cuda: false
+    banned_calls: []
+    signature: "def compute_grpo_loss(logps: torch.Tensor, old_logps: torch.Tensor, ref_logps: torch.Tensor, rewards: torch.Tensor, response_mask: torch.Tensor, group_size: int, clip_eps: float = 0.2, kl_beta: float = 0.04) -> torch.Tensor"
+    edge_cases: ["同一 Prompt 采样的组内 G 个回答奖励全部相同（如全对全 1.0）时，组内标准差为 0，优势必须安全归零不可产生 NaN", "Schulman 一阶无偏非负 KL 估计器: exp(ref - cur) - (ref - cur) - 1"]
+    silent_bugs:
+      - "计算 Advantage 均值与标准差时跨整个 Batch 所有 Prompt 混合归一化，而非 reshape 为 [num_prompts, group_size] 在组内独立归一化"
+      - "Response Mask 掩码应用在组均值之后漏掉了变长序列的 Token 级掩码，导致 Padding 位置的伪 KL 散度污染梯度"
+    defense_questions:
+      - "为什么在 VLM 空间推理或数学强化学习中，GRPO 相比传统 PPO 能够省掉将近一半的显存占用？省掉的是哪个模型？"
+
+  - id: "T2-05"
+    track: "T2"
+    slug: "top_k_top_p_nucleus_sampler"
+    title: "自回归推理采样器：Temperature + Top-K + Top-P (Nucleus) 联合过滤"
+    difficulty: "Medium"
+    time_limit_min: 25
+    requires_grad: false
+    requires_cuda: false
+    banned_calls: []
+    signature: "def sample_next_token(logits: torch.Tensor, temperature: float = 1.0, top_k: int = 0, top_p: float = 1.0, generator: Optional[torch.Generator] = None) -> torch.Tensor"
+    edge_cases: ["temperature=0.0 时退化为确定性贪心 argmax", "首 Token 概率本身已大于 top_p (如 0.98 > 0.9) 时必须至少保留概率最大的第 1 个 Token 不可全部置为 -inf", "排序过滤后的掩码必须通过 scatter 准确映射回原始词表索引"]
+    silent_bugs:
+      - "Top-P 累积概率过滤条件写成 cumsum > top_p 直接掩掉，未将掩码右移一位，导致第一个跨越阈值的最高概率 Token 被误杀、甚至整行全变 -inf"
+      - "在排序后的 sorted_logits 上做完掩码后忘记还原到原始词表位置就直接 multinomial 采样，返回的其实是排名序号而非真实 token_id"
+    defense_questions:
+      - "如果先做 Softmax 再按温度缩放，和先将 Logits 除以温度 T 再做 Softmax 等价吗？Top-K 与 Top-P 谁应该先执行？"
+
+  # ==================== TRACK 3: EDGE QUANTIZATION & ACCELERATION ====================
+  - id: "T3-01"
+    track: "T3"
+    slug: "online_softmax_tiled_flash_proto"
+    title: "单趟分块 Online Softmax 与 FlashAttention 在线重缩放原型"
+    difficulty: "Hard"
+    time_limit_min: 30
+    requires_grad: false
+    requires_cuda: false
+    banned_calls: ["F.softmax", "torch.softmax", "F.scaled_dot_product_attention"]
+    signature: "def tiled_flash_attention_proto(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, block_size: int = 16) -> torch.Tensor"
+    edge_cases: ["禁止实例化完整的 [S, S] 注意力分数矩阵，只能在循环中每次切片加载长度为 block_size 的 K_j, V_j 块，在线动态更新 running_max m_i、running_sum l_i 与输出累加器 O_i", "序列长度 S 不能被 block_size 整除（如 S=37, block_size=16）"]
+    silent_bugs:
+      - "更新新一轮块的最大值 m_new 后，只用 exp(S_ij - m_new) 累加了当前块的 V_j，却忘记对之前已经累加的旧输出 O_i 乘上修正系数 exp(m_old - m_new)"
+      - "循环结束最后一步忘记将输出累加器 O_i 除以最终全局归一化分母 l_i"
+    defense_questions:
+      - "传统三趟 Softmax Attention 的 HBM 显存读写复杂度与序列长度 S 成什么关系？FlashAttention 通过 Tiling + Online Softmax 将 HBM 读写降到了什么级别？"
+
+  - id: "T3-02"
+    track: "T3"
+    slug: "w8a8_per_channel_dynamic_quant"
+    title: "W8A8 对称 Per-Channel 权重量化与 Per-Token 激活量化线性层"
+    difficulty: "Medium"
+    time_limit_min: 25
+    requires_grad: false
+    requires_cuda: false
+    banned_calls: ["torch.quantize_per_tensor", "torch.quantize_per_channel", "bitsandbytes"]
+    signature: "def w8a8_quantized_matmul(x: torch.Tensor, weight: torch.Tensor) -> tuple[torch.Tensor, float]"
+    edge_cases: ["权重 [N, K] 按输出通道 Per-Channel 量化到 [-127, 127] int8，激活 [B, S, K] 按 Per-Token 量化到 [-127, 127] int8", "全 0 行或全 0 Token 的 scale 需加 eps 防除零", "用 int32 累加模拟整数矩阵乘后再外积乘回 (scale_x * scale_w) 反量化，并计算与 FP32 基准的 SQNR (信噪比 dB)"]
+    silent_bugs:
+      - "两个 int8 张量直接相乘累加未先转为 int32，导致内积瞬间整数溢出回绕"
+      - "把权重按输入通道 K 轴做量化而非输出通道 N 轴，导致矩阵乘归约轴上的每个元素具有不同的 scale，在数学上根本无法提出公共因子反量化"
+    defense_questions:
+      - "为什么大模型激活值往往存在固定通道的极端异常值（Outliers，幅度比普通值大 100 倍）？SmoothQuant 是如何通过等价数学变换把激活量化难度转移给权重的？"
+
+  - id: "T3-03"
+    track: "T3"
+    slug: "w4a16_groupwise_uint8_bitpack"
+    title: "端侧核心：W4A16 Group-wise 量化与 uint8 双 Int4 位运算打包/解包"
+    difficulty: "Hard"
+    time_limit_min: 30
+    requires_grad: false
+    requires_cuda: false
+    banned_calls: ["bitsandbytes", "auto_gptq", "awq"]
+    signature: "def pack_int4_weights(weight: torch.Tensor, group_size: int = 32) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]; def unpack_and_dequant_int4(packed_qweight: torch.Tensor, scales: torch.Tensor, zeros: torch.Tensor, group_size: int = 32) -> torch.Tensor"
+    edge_cases: ["非对称量化到无符号 [0, 15]", "将相邻两个 4-bit 整数通过按位左移 `<< 4` 与按位或 `|` 紧凑打包进同一个 `torch.uint8` 字节（显存体积严格减半）", "解包时用 `& 0x0F` 与 `>> 4` 还原并与 FP16 原始权重核验误差上限"]
+    silent_bugs:
+      - "位运算优先级错误：`low | high << 4` 未加括号或解包高 4 位时忘记 `& 0x0F` 掩码（在有符号整数类型下算术右移会补符号位 1 污染数值）"
+      - "非对称量化的 zero_point 未做 round 与 clamp(0, 15)，导致零值在反量化后发生大幅直流偏移"
+    defense_questions:
+      - "在手机 NPU / 端侧芯片或单批次推理（Batch=1）下，W4A16 并没有用 Int4 算力单元（计算前仍反量化回 FP16 乘加），那它凭什么还能比 FP16 模型推理快 2.5~3 倍？"
+
+  - id: "T3-04"
+    track: "T3"
+    slug: "speculative_decoding_rejection_sampler"
+    title: "投机采样（Speculative Decoding）无损接受/拒绝准则与残差重采样"
+    difficulty: "Hard"
+    time_limit_min: 30
+    requires_grad: false
+    requires_cuda: false
+    banned_calls: []
+    signature: "def speculative_verify_step(draft_tokens: torch.Tensor, draft_probs: torch.Tensor, target_probs: torch.Tensor, uniform_rands: torch.Tensor, generator: Optional[torch.Generator] = None) -> list[int]"
+    edge_cases: ["草稿模型 K 个 Token 全部被大模型接受时，必须额外从大模型第 K+1 个位置的分布中多采样 1 个 Bonus Token（单步最多产出 K+1 个 Token）", "首次发生拒绝在位置 i 时，必须从修正残差分布 norm(max(0, p_target - p_draft)) 中重采样替换该位置并截断后续草稿"]
+    silent_bugs:
+      - "拒绝发生后直接从 target_probs[i] 原始分布重采样，而非从 clamp_min(p_target - p_draft, 0) 归一化后的残差分布采样（这会破坏无损采样定理，使输出分布偏离原大模型！）"
+      - "全部 K 个草稿都被接受时忘记追加采样第 K+1 个 Bonus Token"
+    defense_questions:
+      - "投机采样在数学上能保证最终生成的 Token 概率分布与原大模型单独解码 100% 严格一致（无损加速）吗？端侧部署时什么情况下投机采样反而会变慢？"
+
+  # ==================== TRACK 4: TRITON FUSED KERNELS (GPU) ====================
+  - id: "T4-01"
+    track: "T4"
+    slug: "triton_masked_vector_silu_mul"
+    title: "Triton 破冰：带边界掩码的融合 SwiGLU 激活乘法 Kernel"
+    difficulty: "Easy"
+    time_limit_min: 20
+    requires_grad: false
+    requires_cuda: true
+    banned_calls: ["F.silu"]
+    signature: "def triton_swiglu_mul(gate: torch.Tensor, up: torch.Tensor) -> torch.Tensor"
+    edge_cases: ["元素总数 N 为质数（如 100003），无法被 BLOCK_SIZE=1024 整除", "BF16 输入下在寄存器内转为 tl.float32 计算 sigmoid 避免精度损失再写回"]
+    silent_bugs:
+      - "tl.load 和 tl.store 漏传 mask=offsets < n_elements，导致尾部越界读写显存"
+      - "Grid 划分使用了整除 `n // BLOCK_SIZE` 而非向上取整 `triton.cdiv(n, BLOCK_SIZE)`，导致尾部元素全为未初始化的垃圾值"
+    defense_questions:
+      - "原生 PyTorch 执行 `F.silu(gate) * up` 需要启动几个 CUDA Kernel、往返读写几次 HBM？用 Triton 融合成一个 Kernel 省下了多少显存带宽？"
+
+  - id: "T4-02"
+    track: "T4"
+    slug: "triton_rowwise_fused_softmax"
+    title: "Triton 融合算子：单次驻留 SRAM 的 Row-wise Fused Softmax"
+    difficulty: "Medium"
+    time_limit_min: 30
+    requires_grad: false
+    requires_cuda: true
+    banned_calls: ["F.softmax", "torch.softmax"]
+    signature: "def triton_fused_softmax(x: torch.Tensor) -> torch.Tensor"
+    edge_cases: ["列数 N 不是 2 的整数次幂（如 N=1300，需使用 triton.next_power_of_2(N) 作为 BLOCK_SIZE）", "被 Mask 掉的越界填充列默认值必须设为 -float('inf') 而非 0.0"]
+    silent_bugs:
+      - "tl.load 的越界填充值 other=0.0 而非 -float('inf')，因为 exp(0.0)=1.0 会被错误计入 Softmax 分母，彻底算错所有非 2 次幂列宽的概率值！"
+      - "求最大值减法 `row - tl.max(row, axis=0)` 漏写，导致大输入直接溢出成 NaN"
+    defense_questions:
+      - "当单行序列长度 S 极其巨大（例如 128K，超出了单个 SM 的 SRAM 容量上限，无法一次装进一个 BLOCK_SIZE）时，这个 Kernel 应该如何演进？（提示：联系 T3-01）"
+
+  - id: "T4-03"
+    track: "T4"
+    slug: "triton_fused_rmsnorm_fwd"
+    title: "Triton 融合算子：RMSNorm + 残差相加融合前向 Kernel"
+    difficulty: "Medium"
+    time_limit_min: 30
+    requires_grad: false
+    requires_cuda: true
+    banned_calls: ["F.rms_norm", "nn.RMSNorm"]
+    signature: "def triton_fused_add_rmsnorm(x: torch.Tensor, residual: torch.Tensor, weight: torch.Tensor, eps: float = 1e-6) -> tuple[torch.Tensor, torch.Tensor]"
+    edge_cases: ["一次 Kernel 启动同时完成 `h = x + residual` 写回新残差，并计算 `RMSNorm(h) * weight` 输出，这是 vLLM / SGLang 推理引擎最核心的融合算子之一", "隐藏层维度 D=3584（非 2 次幂）"]
+    silent_bugs:
+      - "计算均方值 `tl.sum(h * h, axis=0) / BLOCK_SIZE` 时错除以了扩充后的 `BLOCK_SIZE`（如 4096）而非真实特征维度 `D`（如 3584），导致方差被严重低估！"
+      - "越界位置在计算平方和前未置 0，或未在 FP32 下计算 rsqrt"
+    defense_questions:
+      - "在 Transformer 的每一层里，Add + RMSNorm 虽然计算量（FLOPs）连 MatMul 的 1% 都不到，为什么在推理框架中却是必做的算子融合靶点？"
+
+  - id: "T4-04"
+    track: "T4"
+    slug: "triton_w4a16_dequant_gemv"
+    title: "端侧/推理终极挑战：Triton W4A16 在线解包反量化矩阵向量乘 (GEMV)"
+    difficulty: "Hard"
+    time_limit_min: 40
+    requires_grad: false
+    requires_cuda: true
+    banned_calls: []
+    signature: "def triton_w4a16_gemv(x: torch.Tensor, packed_qweight: torch.Tensor, scales: torch.Tensor, zeros: torch.Tensor, group_size: int = 32) -> torch.Tensor"
+    edge_cases: ["模拟 Decode 阶段 Batch=1: x 形状 [1, K] (FP16), packed_qweight 形状 [N, K // 2] (uint8)", "在 Triton 寄存器内直接通过位移解包高低两个 Int4，结合对应 group 的 scale 和 zero 反量化为 FP16/FP32 并与 x 完成点积归约，全程不向 HBM 写出任何解压后的完整 FP16 权重矩阵"]
+    silent_bugs:
+      - "加载 uint8 打包权重后解包的高低 4 位元素在 K 维与输入向量 x 的奇偶索引错位（偶数位与奇数位乘反了）"
+      - "Group 索引映射写成 `k_idx // group_size` 时未考虑每个 packed 字节对应 2 个原始 K 元素，导致 scale 索引错位一半"
+    defense_questions:
+      - "如果在算子外部先调用 PyTorch 把 Int4 解压成 FP16 矩阵存入显存，再调 cuBLAS `torch.matmul`，和在 Triton 寄存器内边解包边乘加相比，性能差距为什么巨大？"

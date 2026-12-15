@@ -1,0 +1,13 @@
+id: DOC004
+slug: llm-vlm-agent-qa
+title: LLM/VLM/Agent 面试问题总结（完整版）
+category: 综合面试
+description: 225KB 完整版大模型面试问答合集，覆盖 LLM 八股、VLM 八股、RLHF、Agent、RAG 与评测，适合面试冲刺阶段按主题查漏补缺、配合答疑中心检索使用。
+order: 4
+reading_min: 180
+source:
+  repo: QiZishi/Autumn-Recruitment-Tutorials-for-LLM
+  path: tutorials/extra_doc/LLM & VLM & Agent 面试问题总结.md
+  license: MIT
+  commit: 8583d1f8fee9e5cd7403faee9e58ee21f163b62c
+  url: https://github.com/QiZishi/Autumn-Recruitment-Tutorials-for-LLM/blob/main/tutorials/extra_doc/LLM%20%26%20VLM%20%26%20Agent%20%E9%9D%A2%E8%AF%95%E9%97%AE%E9%A2%98%E6%80%BB%E7%BB%93.md

@@ -1,0 +1,23 @@
+id: VLM042
+slug: sampling-acceleration
+title: 采样太慢有什么办法？
+category: 生成与扩散
+section: 四、生成器
+difficulty: Medium
+tags: [采样加速, DPM-Solver, 缓存, 蒸馏]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 训练无关：高阶求解器（DPM-Solver 这类）能在保持质量的前提下把步数从 50 压到 10-20 步，性价比最高；缓存复用相邻时间步的相似特征；还有量化和算子融合
+  - 需要训练：蒸馏类方法把多步教师压成少步学生，可做到 1-4 步，代价是额外训练并轻微损失多样性；架构层面改用流匹配或在潜空间做扩散，直接降低计算量
+  - 工程上一般先用求解器和缓存拿免费收益，再按需上蒸馏
+follow_ups:
+  - question: 工程上加速扩散采样，应该按什么顺序做优化？
+    answer: 先用训练无关的手段拿「免费」收益：高阶求解器把步数从 50 压到 10-20 步、缓存复用相邻时间步特征、量化和算子融合；若还不够，再按需上蒸馏，把多步教师压成 1-4 步学生。
+  - question: 蒸馏为什么能大幅减少步数，又为什么要谨慎使用？
+    answer: 蒸馏把多步教师模型的能力压到少步学生模型里，可把采样压到 1-4 步；代价是额外训练成本，并且会轻微损失生成多样性，所以通常在前面的求解器、缓存优化仍不够时才上。
+related_items: [T3-04]

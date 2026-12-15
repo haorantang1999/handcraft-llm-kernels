@@ -1,0 +1,34 @@
+id: LC763
+number: 763
+slug: partition-labels
+title: 划分字母区间
+difficulty: Medium
+topics:
+- 贪心
+pattern: 贪心
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/partition-labels/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#763
+freq:
+  rank: 215
+  value: 22
+  companies:
+  - 字节跳动
+  - 华为
+  - 美团
+  - 阿里巴巴
+  - 京东
+core:
+  kind: function
+  className: Solution
+  method: partitionLabels
+  params:
+  - name: s
+    type: string
+  returns: int[]
+  mutates: -1
+compare: exact
+summary: 贪心：先记录每个字母最后出现的位置，扫描时扩展区间右端，i == end 时切分。时间 O(n) / 空间 O(1) (字符集固定为 26)。

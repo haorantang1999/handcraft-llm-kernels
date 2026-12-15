@@ -1,0 +1,24 @@
+id: VLM005
+slug: modality-gap
+title: 模态鸿沟是什么？
+category: 基础概念
+section: 一、多模态的基本盘
+difficulty: Medium
+tags: [模态鸿沟, 对比学习, 共享空间, 阈值]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 模态鸿沟：不同模态的嵌入在共享空间里并不真正重合，各自形成互不相交的锥形簇
+  - 成因在训练目标：对比学习只约束相对距离，不要求图文绝对重合，最省力的解就是各模态各自成簇、只维持簇间相对次序
+  - 现象：跨模态绝对相似度不可比、图-图相似度天然高于图-文、零样本阈值无法迁移、视觉指令微调后模型仍倾向忽略图像
+  - 缓解要靠更强的跨模态监督（ITM、生成式重建、token 级对齐），光放大 batch 没用
+follow_ups:
+  - question: 为什么「把 batch size 放大」不能根治模态鸿沟？
+    answer: 放大 batch 能提供更多负样本、提升判别，但对比学习的目标始终只约束相对次序，从不要求图文向量在共享空间里绝对重合；最省力的解仍是两模态各自成簇，所以需要 ITM、生成式重建、token 级对齐等更强监督。
+  - question: 模态鸿沟会给线上系统带来哪些具体的评估陷阱？
+    answer: 跨模态检索的绝对相似度没有可比性，图-图分数天然高于图-文分数，不能混用同一阈值；零样本分类的阈值也没法从一套数据迁移到另一套；用绝对分数做拒识或路由时尤其容易踩坑。
+related_items: [T1-07]

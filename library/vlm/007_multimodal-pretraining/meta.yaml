@@ -1,0 +1,24 @@
+id: VLM007
+slug: multimodal-pretraining
+title: 预训练阶段在做什么？
+category: 基础概念
+section: 一、多模态的基本盘
+difficulty: Medium
+tags: [预训练, 对比学习, 图文匹配, 语言建模, 冻结]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 目标：把视觉表示拉进语言模型能理解的空间
+  - 三类常用任务：对比学习拉近拉远图文、图文匹配做二分类、语言建模看图生成描述
+  - 工程上分两段：先只训映射器（编码器与 LLM 冻结），再解冻连接部分做联合微调
+  - 冻结顺序重要：LLM 里已压着海量语言知识，早期视觉梯度冲进去会把语言能力冲坏
+follow_ups:
+  - question: 第一阶段为什么必须冻结 LLM，而不能一开始就全参数联合训练？
+    answer: LLM 已承载海量语言知识，第一阶段视觉表示还没对齐，梯度噪声大；若早早解冻，视觉梯度会冲进去破坏语言能力。先冻结 LLM、只训映射器让视觉向量落进语义邻域，再解冻联合微调更稳。
+  - question: 预训练里的三类任务，和 BLIP 的 ITC / ITM / LM 是什么对应关系？
+    answer: 对比学习对应 ITC（单模态编码器上的图文对比），图文匹配二分类对应 ITM（图-文编码器上的真假配对判断），看图生成描述对应 LM（图-文解码器上的自回归生成）；BLIP 正是用共享参数把这三种目标合到一套结构里。
+related_items: [T1-07]

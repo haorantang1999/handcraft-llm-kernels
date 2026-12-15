@@ -1,0 +1,24 @@
+id: VLM056
+slug: gpt4-synthetic-instructions
+title: 为什么用 GPT-4 合成指令数据是神来一笔？
+category: 基石模型
+section: 五、基石模型
+difficulty: Medium
+tags: [GPT-4, 合成数据, 指令微调, 风险]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 当时多模态指令数据几乎没有现成来源，人工标注成本高且规模上不去
+  - LLaVA 的做法：把图像的文本表示（描述加检测框）喂给纯文本 GPT-4，让它按预设题型（对话、详细描述、推理）生成问答对，只用了语言模型就造出十几万条指令数据
+  - 有效的关键：知识在语言空间里已经存在，图像只是触发器
+  - 风险：合成数据的语言风格单一，模型会学到 GPT-4 的表达习惯；如果文本表示本身漏了图中细节，合成数据里就永远没有这些细节
+follow_ups:
+  - question: 纯文本 GPT-4 压根没看到图片，为什么还能生成多模态指令数据？
+    answer: LLaVA 先把图像转成文本表示（描述加检测框）再喂给 GPT-4；知识在语言空间里已经存在，图像在这里只是触发器。GPT-4 依据这些文本表示按预设题型生成对话、详细描述、推理问答。
+  - question: 这种合成指令数据有哪些风险？
+    answer: 一是语言风格单一，模型会学到 GPT-4 的表达习惯；二是如果输入的文本表示漏掉了图中细节，合成数据里就永远不会有这些细节，模型也就学不到对应能力。
+related_items: [T2-01]

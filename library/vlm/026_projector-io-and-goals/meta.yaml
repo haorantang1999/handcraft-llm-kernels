@@ -1,0 +1,23 @@
+id: VLM026
+slug: projector-io-and-goals
+title: 映射器的输入输出和设计目标？
+category: 映射器与对齐
+section: 三、映射器
+difficulty: Easy
+tags: [映射器, 输入输出, 信息保真, 轻量化]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 输入是编码器输出的视觉 token 序列，形状 N × d_vision；输出是 M × d_llm 的嵌入序列，M 可以等于也可以小于 N
+  - 四个设计目标：语义对齐（落进 LLM 语义邻域）、长度可控（把 N 压到 M）、信息保真（不丢小字和位置）、参数轻量（相对 LLM 可忽略）
+  - 目标之间会互相拉扯：压缩越狠越省 LLM 算力，但小字与位置信息越容易丢
+follow_ups:
+  - question: 映射器的四个设计目标之间如何权衡？
+    answer: 语义对齐与信息保真决定效果，长度可控与参数轻量决定成本。压缩率越高 LLM 越省算力，但小字、位置等细节越容易丢；所以要按任务类型（文档 vs 自然图）选择 M，或做内容自适应压缩。
+  - question: 为什么要求映射器「参数轻量」？
+    answer: 映射器相对 LLM 的参数量应可忽略，否则训练成本和过拟合风险都会上升；而且它承担的是翻译而非存储，做得太重会让模块化解耦的好处消失，换 LLM 时还得重训。
+related_items: [T1-06]

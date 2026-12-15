@@ -1,0 +1,24 @@
+id: VLM040
+slug: vocoder-role
+title: 声码器是干什么的？
+category: 生成与扩散
+section: 四、生成器
+difficulty: Easy
+tags: [声码器, 相位重建, HiFi-GAN, RVQ]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 把低维声学特征还原成高采样率波形，是音频编码器的逆过程
+  - 难点在相位重建：频谱本身不含相位信息，但人耳对相位错误极其敏感，声码器得从幅度谱里猜出合理相位
+  - 早期用 Griffin-Lim 迭代，效果机械刺耳；HiFi-GAN 之后用生成式方法直接合成波形，自然度才达标
+  - 在语音大模型里还有另一种形态：把 RVQ 产生的离散 token 序列解码成音频；一句话区分——编码器看「说了什么」，声码器管「好不好听」
+follow_ups:
+  - question: 声码器为什么比一般解码器更难做？
+    answer: 因为要重建波形中的相位：频谱本身不含相位信息，而人耳对相位错误极其敏感，声码器必须从幅度谱猜出合理相位。早期 Griffin-Lim 迭代效果机械刺耳，直到 HiFi-GAN 这类生成式方法才把自然度做上来。
+  - question: 怎么一句话区分音频编码器和声码器？
+    answer: 编码器看「说了什么」，声码器管「好不好听」：编码器把波形压成声学特征或 RVQ 离散 token 供理解/生成模型使用，声码器则把低维声学特征或离散 token 还原成高采样率波形。
+related_items: [T3-02]

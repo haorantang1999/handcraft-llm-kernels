@@ -1,0 +1,24 @@
+id: VLM048
+slug: clip-limitations
+title: CLIP 有哪些绕不过去的局限？
+category: 基石模型
+section: 五、基石模型
+difficulty: Medium
+tags: [CLIP, 生成, 细粒度, 空间关系, 偏置]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 不支持生成，这是结构性的：只有两塔编码器没有解码器，输出不了图像或长文本
+  - 细粒度和空间关系弱：对比损失只看整图对整句，不约束哪个词对应哪个区域，计数、「左边右边」、属性绑定判别接近随机
+  - 文本理解浅：训练文本是短标题式描述，遇到长句、否定、条件推理就下降；还有数据噪声和偏置，直接爬网继承了错误对齐与社会偏置
+  - 后续模型的改进路线正好对应这四条局限
+follow_ups:
+  - question: 为什么 CLIP 在计数和「左右」判断上接近随机？
+    answer: CLIP 的对比损失只在整图与整句之间做对齐，不约束哪个词对应哪个图像区域；它学到的是全局语义相似度，计数、左右位置、属性绑定缺少区域级监督，所以判别接近随机。
+  - question: 后续 VLM 分别从哪些方向补 CLIP 的短板？
+    answer: BLIP 引入 ITM 图-文匹配（细粒度判别）和图-文解码器（生成能力）；LLaVA 一代用视觉指令微调让 LLM 按指令使用视觉信息；针对数据噪声，BLIP 的 CapFilt 等清洗流程也在补数据侧短板。
+related_items: [T1-07]

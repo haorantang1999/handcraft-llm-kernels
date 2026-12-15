@@ -1,0 +1,23 @@
+id: VLM060
+slug: box-coordinates-as-text
+title: 框坐标为什么要写成文本？
+category: 模型拆解
+section: 六、系列模型拆解
+difficulty: Medium
+tags: [坐标, 文本化, 千分制, 定位精度]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 思路是把坐标变成 token：训练模型输出 `<box>(x1,y1,x2,y2)</box>` 这样的序列，让定位变成语言建模问题；好处是不需要额外检测头，还能跟自然语言描述自由混合
+  - 坐标表示反复调：归一化坐标（0-1 小数）精度差、小数位数长且不整齐、token 效率低；绝对像素坐标数值范围随图像尺寸变化、泛化差；千分制整数（0-1000）折中，整数 token 切分干净、范围固定、精度够用，成了主流
+  - 前提：定位精度本质上受限于视觉 token 的分辨率——1000×1000 的图只压到 256 个 token，每个 token 覆盖的区域很大，模型物理上不可能输出精确坐标
+follow_ups:
+  - question: 为什么框坐标最终普遍采用千分制（0-1000）整数？
+    answer: 归一化 0-1 小数精度差、位数长且不整齐，token 效率低；绝对像素坐标范围随图像尺寸变化，泛化差；千分制整数 token 切分干净、范围固定、精度够用，在几类表示里折中最好，因此成为主流。
+  - question: 把坐标写成文本之后，定位精度还受什么限制？
+    answer: 受视觉 token 分辨率限制：1000×1000 的图若只压到 256 个 token，每个 token 覆盖的区域很大，模型物理上不可能输出精确到像素的坐标；所以要提升定位精度，必须先提高有效视觉分辨率。
+related_items: [T1-05, T0-03]

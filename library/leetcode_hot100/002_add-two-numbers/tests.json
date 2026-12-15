@@ -1,0 +1,61 @@
+{
+  "core": [
+    {
+      "args": [
+        "list:[2,4,3]",
+        "list:[5,6,4]"
+      ],
+      "expected": "list:[7,0,8]"
+    },
+    {
+      "args": [
+        "list:[0]",
+        "list:[0]"
+      ],
+      "expected": "list:[0]"
+    },
+    {
+      "args": [
+        "list:[9,9,9]",
+        "list:[1]"
+      ],
+      "expected": "list:[0,0,0,1]"
+    },
+    {
+      "args": [
+        "list:[]",
+        "list:[0]"
+      ],
+      "expected": "list:[0]"
+    },
+    {
+      "args": [
+        "list:[1]",
+        "list:[9,9]"
+      ],
+      "expected": "list:[0,0,1]"
+    }
+  ],
+  "acm": [
+    {
+      "input": "3\n2 4 3\n3\n5 6 4\n",
+      "output": "7 0 8\n"
+    },
+    {
+      "input": "1\n0\n1\n0\n",
+      "output": "0\n"
+    },
+    {
+      "input": "1\n9\n1\n9\n",
+      "output": "8 1\n"
+    },
+    {
+      "input": "3\n9 9 9\n1\n1\n",
+      "output": "0 0 0 1\n"
+    },
+    {
+      "input": "2\n6 4\n2\n7 5\n",
+      "output": "3 0 1\n"
+    }
+  ]
+}

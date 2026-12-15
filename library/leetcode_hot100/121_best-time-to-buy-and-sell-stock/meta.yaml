@@ -1,0 +1,37 @@
+id: LC121
+number: 121
+slug: best-time-to-buy-and-sell-stock
+title: 买卖股票的最佳时机
+difficulty: Easy
+topics:
+- 动态规划
+pattern: 贪心
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/best-time-to-buy-and-sell-stock/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#121
+freq:
+  rank: 18
+  value: 279
+  companies:
+  - 字节跳动
+  - 美团
+  - 腾讯
+  - 快手
+  - 阿里巴巴
+  - 百度
+  - 拼多多
+  - 微软
+core:
+  kind: function
+  className: Solution
+  method: maxProfit
+  params:
+  - name: prices
+    type: int[]
+  returns: int
+  mutates: -1
+compare: exact
+summary: 一次遍历：维护历史最低价，每天计算 price - min 更新最大利润。时间 O(n) / 空间 O(1)。

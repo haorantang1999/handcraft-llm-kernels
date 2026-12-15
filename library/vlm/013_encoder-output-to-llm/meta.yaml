@@ -1,0 +1,23 @@
+id: VLM013
+slug: encoder-output-to-llm
+title: 编码器输出的向量能直接喂给 LLM 吗？
+category: 视觉编码器
+section: 二、编码器
+difficulty: Easy
+tags: [维度不匹配, 语义空间, 映射器]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 不能直接喂，卡在两个层次：第一层是维度不匹配（视觉编码器 1024 维、LLM 嵌入 4096 维），一层线性层可解
+  - 第二层才是真问题：语义空间不匹配——视觉编码器的向量分布和 LLM 文本嵌入分布毫无关系，直接投影 LLM 看到的是乱码
+  - 映射器不是升维工具，它要把视觉特征重新组织成 LLM 能认的「类词向量」，且必须用图文数据训出来
+follow_ups:
+  - question: 维度不匹配一层线性层就能解决，为什么还需要 MLP 或查询式映射器？
+    answer: 线性层只解决「维度对齐」，解决不了「语义空间对齐」：视觉编码器的向量分布与 LLM 文本嵌入无关，投影过去仍是乱码。映射器要用图文数据训练，把视觉特征重组成 LLM 语义邻域中的类词向量；MLP 引入非线性、查询式还能压缩长度。
+  - question: 如果只用一层线性层把 1024 维投影到 4096 维，会发生什么？
+    answer: 维度对上了，但语义空间没对齐：视觉编码器是在图像-图像或图像-文本对比目标下训出来的，它的向量分布与 LLM 文本嵌入分布无关，未训练的线性投影送进去对 LLM 而言就是乱码，模型无法据此理解图像。
+related_items: [T1-06, T1-07]

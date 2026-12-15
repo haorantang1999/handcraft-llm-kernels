@@ -1,0 +1,164 @@
+id: T1-06
+track: T1
+slug: multimodal_gated_cross_projector
+title: "多模态对齐 MLP Projector 与 Flamingo 式 tanh-Gated Cross-Attention"
+difficulty: Medium
+time_limit_min: 25
+requires_grad: true
+requires_cuda: false
+
+signature: "class GatedMultimodalCrossAttn(nn.Module): forward(self, text_tokens: torch.Tensor, vision_tokens: torch.Tensor, vision_mask: Optional[torch.Tensor] = None) -> torch.Tensor"
+
+banned_calls:
+  - F.scaled_dot_product_attention
+  - nn.MultiheadAttention
+
+core_formula: |
+  Q = W_q · LN_txt(text)        [B, H, S_txt, d_h]
+  K = W_k · LN_vis(vision)      [B, H, S_vis, d_h]
+  V = W_v · LN_vis(vision)      [B, H, S_vis, d_h]
+
+  A = softmax( Q·Kᵀ / sqrt(d_h) + Mask ),  Mask = 0 或 -inf
+      # 注意：视觉分支没有 causal mask（图像 patch 无先后顺序），
+      #      只有 vision_mask 决定的 -inf 填充；整行全被 mask 时定义 A·V ≡ 0。
+
+  update = W_o · (A·V)          [B, S_txt, D]
+  y = text + tanh(alpha) · update,   alpha ∈ R^1,  alpha 初始化为 0
+      => 初态 tanh(0) = 0 => y ≡ text（恒等残差，冻结 LLM 不被扰动）
+
+io_contract:
+  inputs:
+    - name: text_tokens
+      shape: "[B, S_txt, D]"
+      dtype: "float32 / float16 / bfloat16"
+      note: "Query 来源；必须支持非连续（transpose 后）张量"
+    - name: vision_tokens
+      shape: "[B, S_vis, D]，S_vis 与 S_txt 可以不同"
+      dtype: "与 text_tokens 一致"
+      note: "Key / Value 来源；S_vis 是图像 patch 数（如 24x24=576）"
+    - name: vision_mask
+      shape: "Optional [B, S_vis]，bool 或 0/1 浮点"
+      dtype: "bool / float32"
+      note: "1/True 表示该视觉 patch 有效；无效 patch 必须在 softmax 前用 -inf 屏蔽"
+  outputs:
+    - name: y
+      shape: "[B, S_txt, D]，长度恒为 S_txt"
+      dtype: "与 text_tokens.dtype 严格一致"
+      note: "alpha=0 时逐位等于 text_tokens；全 mask 样本退化为 text_tokens 且无 NaN"
+
+roofline: |
+  以 LLaVA 式配置为例：B=1, D=4096, H=32, d_h=128，文本 S_txt=1024，图像 S_vis=576。
+    Q 投影：2·S_txt·D² ≈ 34.4 GFLOP
+    K/V 投影：2·(2·S_vis·D²) ≈ 38.7 GFLOP
+    out 投影：2·S_txt·D² ≈ 34.4 GFLOP
+    注意力部分：2·(2·S_txt·S_vis·D) ≈ 9.7 GFLOP
+    合计 ≈ 117 GFLOP，其中投影占 ≈ 92% —— Prefill 阶段是 Compute-bound，
+    权重 4·D²·2B(FP16) ≈ 134MB，在 A100（312 TFLOPs / 2.0TB/s，拐点 156 FLOP/byte）
+    上理论下限 ≈ 0.37ms。
+  Decode 阶段（S_txt=1）则是另一种故事：K/V 投影只需对图像做一次（可缓存），
+  每步只算 Q/o 投影 = 4·D² ≈ 67.1 MFLOP，但要读 Q/o 权重 67MB + 读跨层
+  共享的 K/V cache（见 defense_qa 的 288MB 核算），算术强度 ≈ 67.1e6/76.4e6
+  ≈ 0.88 FLOP/byte，是极度的 Memory-bound；在 3.35TB/s 的 H100 上仅读权重
+  就需 ≈ 23μs/层。因此 Flamingo 式架构必须把 cross-attn 的 K/V 缓存下来，
+  且缓存的显存占用往往比主 LLM 的 KV Cache 还大 —— 这也是端侧 VLM 先用
+  Pixel Shuffle 把视觉 token 压掉 75% 的直接动机（见 T1-05）。
+
+edge_cases:
+  - "可学习门控参数 alpha 初始化为 0 时，初始模块输出必须逐位恒等于恒等残差 text_tokens"
+  - "文本序列与视觉 Token 数量不同（S_txt != S_vis），输出序列长度恒为 S_txt"
+  - "vision_mask 用 -inf 屏蔽无效 patch；若某个样本的视觉 patch 全部被 mask，输出必须退化为 text_tokens 且不得出现 NaN"
+  - "视觉分支绝不能叠加语言模型的 causal mask：靠前的文本 token 也必须能看到整张图像的全部 patch"
+  - "非连续（transpose 后）的两路输入张量必须支持"
+  - "requires_grad：梯度可回传到两路输入与全部参数（含门控 alpha）"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "Cross-Attention 误加语言模型的下三角 Causal Mask"
+    root_cause: |
+      在 [B, H, S_txt, S_vis] 的 cross-attention score 上用
+      torch.tril(torch.ones(S_txt, S_vis)) 叠加了下三角 mask：
+      scores.masked_fill(~causal, -inf)。图像 patch 之间没有时间先后顺序，
+      这个 mask 会让第 i 个文本 token 只能看到前 i 个视觉 patch（i 从 0 起）。
+      由于只是往 score 里填 -inf、形状完全合法，前向不报错、dtype 正确、
+      梯度也能回传；在 alpha=0 的初始恒等状态下甚至完全看不出来。
+    symptom: "alpha 打开后靠前文本 token 的视觉上下文被截断，输出与参考实现数值不一致；shape/dtype/有限性全部合法"
+    detection: "Gate 3 的 prime_shape 用例（S_txt=37, S_vis=13, alpha=0.6, 部分 mask）前向数值超差 → NUMERICAL_FAIL；pytest 的 test_cross_attention_is_not_causal 也能直接拦住（第 0 个文本 token 看不到最后一个视觉 patch）"
+  - variant: 2
+    file: buggy_2.py
+    title: "Q/K/V 来源错配：K 与 V 两路投影矩阵用反"
+    root_cause: |
+      manifest 的原始描述是“误用 vision_tokens 做 Query”。按字面实现会让注意力输出
+      长度变成 S_vis，随后 text_tokens + update 在 S_txt != S_vis 时直接抛
+      RuntimeError（那是 crash 而非静默 Bug）。因此取同一根因族里能静默的形态：
+      K 与 V 两路投影矩阵互换（k = v_proj(ln_vis(vision))、v = k_proj(ln_vis(vision))），
+      四个 D→D 投影形状完全相同，输出长度仍为 S_txt，形状 / dtype / 有限性全部合法，
+      但 attention logits 是用“value 投影”算的、加权和又乘到了“key 投影”上，
+      两路语义错配。alpha=0 初始恒等时完全静默。
+    symptom: "alpha=0 时输出与参考实现完全一致；门控打开后注意力权重与 value 张量错配，输出数值错误但无异常"
+    detection: "Gate 3 的 prime_shape 用例（alpha=0.6 非零门控）前向数值超差 → NUMERICAL_FAIL"
+
+defense_qa:
+  - question: "为什么在冻结预训练 LLM、插入多模态 Cross-Attention 层时，要把门控标量初始化为 0（tanh(0)=0）？"
+    answer: |
+      这是 Flamingo 论文（Alayrac et al., 2022）的“无害插入”技巧：新增的
+      cross-attn 层在 step 0 必须严格等于恒等映射，让冻结的 LLM 行为与插入前
+      逐位一致，否则随机初始化的视觉特征会立刻污染 LLM 的 hidden state，
+      造成 loss 尖峰（Flamingo 论文 Figure 3 有对照：门控非零初始化时拼接
+      40 亿图文对训练的 loss 出现明显 spike，而 tanh-gating 版本平滑收敛）。
+      工程上 tanh 而不是直接乘 alpha 的原因：tanh 把门控限制在 (-1, 1)，
+      训练后期不会因为 alpha 无界增长让 cross-attn 输出爆炸；同时
+      d(tanh(a))/da|_{a=0} = 1，门控一开始就以完整梯度尺度的速度离开 0，
+      不存在 sigmoid 那样的“半饱和起步缓慢”问题。
+    calculation: |
+      设 D=4096、W_o 用 std σ=0.02 初始化、视觉 token 经 LayerNorm 后每维 std≈1：
+        V = W_v·LN(vis) 每维 std ≈ σ·sqrt(D) = 0.02·64 = 1.28
+        A 是行和为 1 的凸组合 -> (A·V) 每维 std ≲ 1.28
+        update = W_o·(A·V) 每维 std ≈ σ·sqrt(D)·1.28 ≈ 1.64
+      文本 hidden 自身 RMS 量级 ≈ 1。
+        alpha=0 -> tanh(0)=0 -> 注入扰动 = 0，SNR = ∞（严格恒等）；
+        若误初始化 alpha=1 -> tanh(1)=0.7616 -> 每维注入 std ≈ 1.25 的随机噪声，
+        相对文本信号（std≈1）的 SNR ≈ 20·log10(1/1.25) ≈ -1.9 dB，即第一步
+        就把等量级的噪声直接注入残差流，训练必然需要额外的 warmup 去“救”。
+  - question: "Flamingo 式 cross-attention 为什么必须让 Q 来自文本、K/V 来自视觉？如果把 Query 换成 vision_tokens 会怎样？"
+    answer: |
+      根本原因是**输出序列长度必须与残差相加的对象一致**。文本流是“宿主”，
+      我们要把图像信息注入到每一个文本 token 的表示上，所以输出必须保持
+      [B, S_txt, D]；只有 Q 来自文本时，注意力输出的长度才是 S_txt。
+      若用 vision_tokens 做 Query，输出长度变成 S_vis，而图像 patch 数（由分辨率
+      与 patch size 决定）与文本长度（由 prompt 决定）没有任何相等保证，
+      text + update 会立刻形状不匹配；即使强行相等，语义也反了 —— 那是在问
+      “每个图像 patch 该吸收多少文本信息”，而不是“每个文本 token 该检索哪块图像”。
+      另外 cross-attn 的 K/V 可以按图像缓存（每张图只算一次），方向固定后
+      才能在 multi-turn 对话中复用；反过来 Query 随 prompt 变化，无法缓存。
+    calculation: |
+      典型 LLaVA-1.5 配置：图像 336×336、patch 14 -> 24×24 = 576 个视觉 token；
+      文本 prompt 平均 ≈ 256 个 token（不含生成）。
+      正确方向：Q [B,256,D] × K/V [B,576,D] -> 输出 [B,256,D] ✓ 与 text 相加；
+      反向方向：Q [B,576,D] × K/V [B,256,D] -> 输出 [B,576,D] ✗ 与 [B,256,D] 相加
+      抛 shape mismatch（576 vs 256）。这也是 buggy_2 没有按字面实现该 bug 的原因：
+      字面版会 crash，违反静默 Bug 铁律。
+  - question: "Flamingo 式 cross-attn 在推理时 K/V 该怎么缓存？一层要占多少显存？为什么说它是端侧 VLM 的显存黑洞？"
+    answer: |
+      cross-attn 的 K/V 只依赖图像、与已生成的文本无关，因此每张图像只需在
+      Prefill 时算一次，之后所有 decode step 复用（multi-turn 也复用）。
+      但它是“每层一份”的：总共 2·layers·H·S_vis·d_h 个元素，与主 LLM 的
+      KV Cache 一样是 O(S_vis) 的显存开销，而且视觉 token 数通常远大于单轮
+      文本长度（576 vs 256）。工程上常用三种手段降压：
+      (1) 先用 Pixel Shuffle / Pooling 把 S_vis 压 4 倍（568->144 时缓存直接 /4）；
+      (2) 跨层共享同一份 K/V（如 Flamingo 的 Perceiver Resampler 把任意数量
+          patch 压成固定 64 个 latent，等于把 S_vis 变成常数）；
+      (3) 把 cross-attn K/V 放 CPU / 分页换入（代价是 decode 延迟）。
+    calculation: |
+      32 层、H=32、d_h=128、S_vis=576、FP16：
+        单层 K：H·S_vis·d_h = 32·576·128 = 2,359,296 个元素 = 4.72MB
+        单层 V 同尺寸 -> 9.44MB/层
+        32 层合计 = 2·32·32·576·128·2B = 301,989,888 B ≈ 288 MiB
+      对比主 LLM 的 KV Cache（32 层、H_kv=8、d_h=128、S=256 文本长度）：
+        2·32·8·256·128·2B = 33,554,432 B ≈ 32 MiB。
+      也就是说 cross-attn 的视觉 K/V 缓存 ≈ 主 LLM 文本 KV Cache 的 9 倍 ——
+      这正是端侧 VLM 必须先把视觉 token 压缩 75%（T1-05 的 pixel shuffle）的原因：
+      576 -> 144 后该缓存从 288MB 降到 72MB。
+
+mock_fit: ["T1", "T2"]
+tags: ["multimodal", "flamingo", "cross-attention", "gated-residual", "mask", "vlm"]

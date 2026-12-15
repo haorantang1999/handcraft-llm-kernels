@@ -1,0 +1,37 @@
+id: LC739
+number: 739
+slug: daily-temperatures
+title: 每日温度
+difficulty: Medium
+topics:
+- 单调栈
+pattern: 栈
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/daily-temperatures/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#739
+freq:
+  rank: 102
+  value: 63
+  companies:
+  - 字节跳动
+  - 华为
+  - 腾讯
+  - 微软
+  - 美团
+  - 虾皮
+  - bilibili
+  - 滴滴
+core:
+  kind: function
+  className: Solution
+  method: dailyTemperatures
+  params:
+  - name: temperatures
+    type: int[]
+  returns: int[]
+  mutates: -1
+compare: exact
+summary: 单调递减栈（从右往左或从左往右）：栈存下标，遇到更高温度时弹栈并计算天数差。时间 O(n) / 空间 O(n)。

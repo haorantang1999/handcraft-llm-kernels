@@ -1,0 +1,23 @@
+id: VLM004
+slug: multimodal-embedding-vs-word-embedding
+title: 多模态的嵌入和传统词嵌入不是一回事？
+category: 基础概念
+section: 一、多模态的基本盘
+difficulty: Easy
+tags: [嵌入, 跨模态, 语义对齐, 多对多]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 传统词嵌入只在语言内部定义「相近」，回答的是两个词是否常出现在相似上下文
+  - 多模态嵌入要求跨模态可比：同一语义的图像向量与文本向量要靠近、不同语义要拉开，同时满足语义对齐与空间统一
+  - 图文对齐是多对多的：一张图既可对应「一只狗」也可对应「一只金毛在草地上」，训练目标通常是批次内软匹配而非一对一回归
+follow_ups:
+  - question: 一张图可以对应多段不同粗细的文本，为什么不能用一对一回归来训跨模态嵌入？
+    answer: 因为语义对应是多对多的：同一张图既对应「一只狗」也对应「一只金毛在草地上」，一对一回归会让多个合理目标互相拉扯；批次内软匹配只要求正确配对相对更近，更契合这种多对多关系。
+  - question: 跨模态嵌入质量在工程上通常怎么体现？
+    answer: 看它能否在候选里把正确配对排到前面：对比学习的目标本身就是「在候选里排序」，与跨模态检索一致；因此检索的召回/排序表现是检验跨模态嵌入是否学好的直接方式。
+related_items: [T1-07]

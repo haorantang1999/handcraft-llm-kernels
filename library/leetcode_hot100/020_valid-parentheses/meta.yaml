@@ -1,0 +1,37 @@
+id: LC020
+number: 20
+slug: valid-parentheses
+title: 有效的括号
+difficulty: Easy
+topics:
+- 栈
+pattern: 栈
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/valid-parentheses/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#20
+freq:
+  rank: 17
+  value: 297
+  companies:
+  - 字节跳动
+  - 腾讯
+  - 美团
+  - 快手
+  - 百度
+  - 华为
+  - 阿里巴巴
+  - 微软
+core:
+  kind: function
+  className: Solution
+  method: isValid
+  params:
+  - name: s
+    type: string
+  returns: bool
+  mutates: -1
+compare: exact
+summary: 栈：左括号入栈，右括号与栈顶匹配则弹出，否则非法；结束栈空才合法。时间 O(n) / 空间 O(n)。

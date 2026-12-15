@@ -1,0 +1,23 @@
+id: VLM067
+slug: stitched-approach-ceiling
+title: 缝合式路线的天花板在哪？
+category: 原生架构与落地
+section: 七、原生架构与落地
+difficulty: Hard
+tags: [缝合式路线, 信息瓶颈, 融合深度, 统一生成]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 信息瓶颈：视觉信息必须先在编码器和映射器里压缩成固定长度序列再交给 LLM，后面的 LLM 再强也只能基于压缩表示推理，被压掉的细节永久丢失；这也是原生动态分辨率加减少压缩成为主流改进方向的原因
+  - 对齐不深：编码器冻结或轻微微调，其参数分布由图像目标决定，与 LLM 的深层语义需求并不一致；只在浅层做映射，跨模态融合只能发生在 LLM 的前几层
+  - 难以统一生成：理解要抽象语义、生成要保留细节，两者对表示的要求相反；模块化架构里生成通常要另挂一个扩散模型，「理解强但画不出来」成了通病
+follow_ups:
+  - question: 「对齐不深」具体指什么，为什么它限制了跨模态融合？
+    answer: 指视觉编码器冻结或只轻微微调，其参数分布由图像目标决定，与 LLM 深层语义需求不一致；而且只在浅层做映射，视觉信息进入 LLM 后主要靠前几层消化，深层融合有限，跨模态交互深度不够。
+  - question: 为什么缝合式路线容易「理解强但画不出来」？
+    answer: 理解需要抽象语义、生成需要保留细节，两者对表示的要求相反；模块化架构里理解主干不负责细节重建，生成通常要另挂一个扩散模型，因此统一理解与生成很难，形成「理解强但画不出来」的通病。
+related_items: [T1-06, T1-05]

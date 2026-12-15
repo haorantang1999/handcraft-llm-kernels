@@ -1,0 +1,2 @@
+- `workspace/current/` — 用户手写作答文件（`hclk start` 生成）
+- `workspace/mock/` — 45 分钟模拟套卷作答文件（`hclk mock` 生成）

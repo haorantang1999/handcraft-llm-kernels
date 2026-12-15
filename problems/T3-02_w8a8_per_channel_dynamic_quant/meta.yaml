@@ -1,0 +1,161 @@
+id: T3-02
+track: T3
+slug: w8a8_per_channel_dynamic_quant
+title: W8A8 对称 Per-Channel 权重量化与 Per-Token 激活量化线性层
+difficulty: Medium
+time_limit_min: 25
+requires_grad: false
+requires_cuda: false
+
+signature: "def w8a8_quantized_matmul(x: torch.Tensor, weight: torch.Tensor) -> tuple[torch.Tensor, float]"
+
+banned_calls:
+  - torch.quantize_per_tensor
+  - torch.quantize_per_channel
+  - bitsandbytes
+
+core_formula: |
+  对称线性量化（int8，qmax = 127，无 zero-point）：
+    权重 per-output-channel：  scale_w[n] = max_k |W[n, k]| / 127
+                               Wq[n, k]   = clamp( round(W[n, k] / scale_w[n]), -127, 127 )
+    激活 per-token：           scale_x[b, s] = max_k |X[b, s, k]| / 127
+                               Xq[b, s, k]   = clamp( round(X[b, s, k] / scale_x[b, s]), -127, 127 )
+    （scale 均 clamp_min(eps) 防全 0 行 / 全 0 token 除零）
+
+  整数矩阵乘（int32 累加，避免 int8 溢出回绕）：
+    Acc[b, s, n] = Σ_k Xq[b, s, k] · Wq[n, k]          （int32）
+    Y[b, s, n]   = Acc[b, s, n] · scale_x[b, s] · scale_w[n]   （fp32 反量化）
+
+  注意：反量化要求同一输出元素的 K 项共享同一对 scale —— 权重的归约轴是 K，
+  所以 scale 只能随输出通道 n 变化（[N, 1]）；激活的归约轴也是 K，
+  所以 scale 只能随 token (b, s) 变化（[B, S, 1]）。
+
+  SQNR(dB) = 10 · log10( mean(Y_ref²) / mean((Y - Y_ref)²) )，
+             Y_ref = X @ Wᵀ（FP32 基准），分母/分子加 eps 防 0/0。
+
+io_contract:
+  inputs:
+    - name: x
+      shape: "[B, S, K]"
+      dtype: "float32 / float16 / bfloat16"
+      note: "激活；最后一维 K 是矩阵乘的归约轴，也是 per-token 量化的归约轴；必须支持非连续张量"
+    - name: weight
+      shape: "[N, K]"
+      dtype: "float32 / float16 / bfloat16"
+      note: "线性层权重（nn.Linear 布局，无转置）；第 1 维 N 是输出通道；必须支持非连续张量"
+  outputs:
+    - name: y
+      shape: "[B, S, N]"
+      dtype: "torch.float32"
+      note: "整数矩阵乘 + fp32 反量化后的结果"
+    - name: sqnr_db
+      shape: "标量"
+      dtype: "python float"
+      note: "相对 FP32 基准 Y_ref = X @ Wᵀ 的信噪比（dB），必须有限且确定性"
+
+roofline: |
+  W8A8 的核心收益：权重与激活的字节数都减半，矩阵乘搬到 int8 算力单元。
+  Decode 阶段（B·S 很小）是极端 Memory-bound：LLaMA-7B 约 6.7B 参数，FP16 权重 13.4GB，
+  每生成 1 个 token 至少要把权重完整读一遍；H100 3.35TB/s → 13.4GB / 3.35TB/s ≈ 4.0ms/token。
+  换成 W8A8 后权重 6.7GB → ≈ 2.0ms/token，正好 2× 加速（此时 int8 算力单元基本闲着，
+  加速完全来自访存减半）。
+  Prefill 阶段（B·S 很大）是 Compute-bound：H100 的 int8 tensor core 峰值 ≈ 2000 TOPS，
+  约为 FP16（≈ 1000 TFLOPS）的 2 倍，同时激活减半进一步降低 HBM 压力。
+  本题规模（B=2,S=8,K=32,N=64）的 FLOPs = 2·B·S·K·N ≈ 6.6×10^4，在 CPU 上完全由
+  算子调度开销主导，因此实现重点是整数累加的数值正确性与反量化 scale 的维度对齐。
+  整数累加必须用 int32：单次乘积最坏 127×127 = 16129，K=4096 时累加上限 ≈ 6.6×10^7，
+  int8（上限 127）与 int16（上限 32767）都必然溢出回绕。
+
+edge_cases:
+  - "权重 [N, K] 按输出通道 Per-Channel 量化到 [-127, 127] int8，激活 [B, S, K] 按 Per-Token 量化到 [-127, 127] int8"
+  - "全 0 行或全 0 Token 的 scale 需加 eps 防除零（0/0 不得产生 NaN）"
+  - "用 int32 累加模拟整数矩阵乘后再外积乘回 (scale_x * scale_w) 反量化，并计算与 FP32 基准的 SQNR (信噪比 dB)"
+  - "N/K 为质数（如 N=37, K=17）或非对齐维度"
+  - "非连续（transpose 得到的）x / weight 必须能正确处理"
+  - "int8 整数矩阵乘必须提升到 int32 再累加，禁止 int8/int16 累加回绕"
+  - "输出 y 必须是 float32 且数值确定；sqnr_db 必须是有限 float（全 0 输入定义为 0 dB）"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "int8 整数矩阵乘未提升到 int32，累加结果按 mod 256 溢出回绕"
+    root_cause: |
+      buggy_1 直接对两个 int8 张量调用矩阵乘：torch.matmul(xq, wq.T) 在 int8 中累加。
+      单次乘积最大 127×127 = 16129，已经远超 int8 的表示上限 127；K 次累加后结果按
+      mod 256 回绕（实测 127×2 + 100×3 = 554 回绕成 42）。整个过程不报错、不产生 NaN，
+      只是整数结果完全错乱，反量化后 y 与 FP32 基准同量级偏离。
+    symptom: |
+      y 与 FP32 基准的误差与信号同量级，SQNR 掉到 ≈ 0 dB（实测 -3.7×10^-5 dB），
+      而正确实现是 40+ dB；退化到全 0 输入时 int8 累加恰好 0，用例反而通过（更隐蔽）。
+    detection: "Gate 3 的 normal_aligned / prime_shape / noncontiguous_view 用例 → NUMERICAL_FAIL"
+  - variant: 2
+    file: buggy_2.py
+    title: "权重按输入通道 K 轴做 per-channel 量化，量化粒度错误"
+    root_cause: |
+      buggy_2 把权重的 amax 写成 dim=0（输入通道 K 轴），得到 [1, K] 的 scale。
+      于是同一输出通道 n 的 K 个元素各自拥有不同的 scale —— 反量化时无法把公共因子
+      提到求和号外，只能先把权重反量化回 fp32 再与激活相乘（丢掉了整数矩阵乘的意义）。
+      量化粒度也从“每个输出通道一个 scale”退化成了“每个输入通道一个 scale”，
+      每个 scale 会被所有输出通道共享，量化误差显著增大。
+    symptom: |
+      y 相对误差约 0.5%~5%（normal 用例 max_abs_diff ≈ 1×10^-2，远超 rtol=1e-4 的容差），
+      SQNR 比参考低约 0.5 dB（42.62 → 42.13 dB）；常规形状下不报错，属于静默的精度劣化。
+    detection: "Gate 3 的 normal_aligned / prime_shape 用例 → NUMERICAL_FAIL"
+
+defense_qa:
+  - question: "为什么大模型激活值往往存在固定通道的极端异常值（Outliers，幅度比普通值大 100 倍）？SmoothQuant 是如何通过等价数学变换把激活量化难度转移给权重的？"
+    answer: |
+      预训练后的 LLM 在少数固定通道上出现系统性离群值（常见 20~100 倍于正常值），
+      来源包括 LayerNorm 后的通道尺度差异、以及 attention/FFN 里少数“巨型神经元”的累积。
+      per-tensor 量化时 scale 由全局最大值决定，离群值会把 scale 撑大，正常通道只剩 1~2 bit
+      有效精度，量化误差剧增。
+      SmoothQuant 做的是等价数学变换：Y = X·Wᵀ = (X·diag(s)^-1)·(diag(s)·Wᵀ)，
+      把激活的离群通道除以 s_j 压小、把 s_j 乘进权重对应列放大。权重本来就更平滑
+      （per-channel 量化可以吸收 s_j），于是量化难度从激活转移到权重。
+      平滑因子 s_j = max|X_j|^α / max|W_j|^(1-α)，α ∈ [0, 0.5~0.75] 控制迁移强度，
+      常用 α=0.5 让两边量化难度均衡。W8A8 里激活用 per-token 动态量化只能解决
+      “token 之间”的尺度差异，通道内的离群仍要靠 SmoothQuant 处理。
+    calculation: |
+      设某离群通道 |X_j|max = 100，其余通道幅度 ≈ 1，per-tensor scale = 100/127 ≈ 0.787：
+      正常值 1 只能映射到 round(1/0.787) = 1 个整数格，量化信噪比接近 0 dB。
+      取 α=0.5、max|W_j|=1：s_j = sqrt(100)/sqrt(1) = 10。
+        激活：离群通道变为 10，正常通道仍为 1，per-tensor max 从 100 降到 10，
+              scale = 10/127 ≈ 0.0787，正常值 1 映射到 12.7 个格（≈ 提升 3.7 bit）。
+        权重：第 j 列乘 10 后 max = 10，per-channel 量化时 scale_w[j] 同步放大 10 倍，
+              相对量化误差保持不变 —— 这就是“难度转移”的含义。
+        理论 SQNR 改善 ≈ 20·log10(10) = 20 dB（3.3 bit × 6 dB/bit）。
+  - question: "为什么整数矩阵乘必须先把 int8 提升到 int32 再累加？int8 / int16 累加会怎样？"
+    answer: |
+      int8 表示范围 [-128, 127]，两个 int8 相乘最大 127×127 = 16129，已经溢出；
+      K 次累加后范围是 [-K·16129, K·16129]，int8 与 int16（上限 32767）都不可能承载。
+      溢出时硬件按补码回绕（mod 256 / mod 65536），结果错误但完全静默 ——
+      不会抛异常、不会出现 NaN，只是数值全错，这是量化 kernel 里最危险的 bug 类型之一。
+      标准做法：int8 输入 → int32 累加（NVIDIA 的 imma / mma.s8 指令天然输出 int32）
+      → 再乘 (scale_x · scale_w) 反量化回 fp32。int32 上限约 2.1×10^9，
+      K=4096 的最坏累加 4096×16129 ≈ 6.6×10^7，余量约 32 倍，安全。
+    calculation: |
+      实测 PyTorch CPU int8 矩阵乘：[[127, 100]] @ [[2], [3]]ᵀ = 127×2 + 100×3 = 554，
+      int8 输出回绕为 554 - 512 = 42（512 = 2×256），而正确结果是 554。
+      最坏累加：K=17 → 17×16129 = 274,193；K=4096 → 4096×16129 ≈ 6.6×10^7。
+      对比上限：int8 = 127（差 2000 倍）、int16 = 32,767（差 2000 倍）、int32 = 2.1×10^9（余量 32 倍）。
+  - question: "为什么权重量化按输出通道（N 轴）、激活量化按 Token（K 轴归约）？反过来会怎样？"
+    answer: |
+      反量化公式 Y[b,s,n] = scale_x[b,s] · scale_w[n] · Acc[b,s,n] 要求同一个输出元素
+      的 K 项乘积共享同一对 scale，才能把 scale 提到求和号外。
+      权重的归约轴是 K，所以 scale 必须只随输出通道 n 变化（[N, 1]）；
+      激活的归约轴也是 K，所以 scale 必须只随 token (b, s) 变化（[B, S, 1]）。
+      如果权重按 K 轴量化（per-input-channel），同一输出通道的 K 个元素 scale 各不相同，
+      公共因子提不出来，只能把权重整体反量化回 fp32 再乘 —— 整数矩阵乘的意义就没了；
+      而且每个 scale 被所有输出通道共享，某个通道的 max 会被别的通道拉大，量化误差变差。
+      激活同理：per-tensor 量化会被离群 token 撑大 scale，per-token 动态量化则让每个
+      token 用自己的 max，避免相互污染。
+    calculation: |
+      per-channel 对称量化的误差上限 = scale/2 = max|W_row| / (2×127)；
+      若某输出通道的 max|W| 只有全局 max 的 1/10，per-tensor 量化会让它的绝对误差放大 10 倍
+      （相对误差不变但有效位数被全局最大值吃掉）。
+      实测随机 W[N=64, K=32]：per-channel W8A8 的 SQNR ≈ 42.6 dB；
+      改成 per-K 粒度后 SQNR 降到 ≈ 42.1 dB 且 y 的绝对误差 ≈ 1×10^-2（超出 1e-4 容差 100 倍），
+      说明粒度写错不会被“看起来合理”的 SQNR 掩盖，但会在逐元素比对中暴露。
+
+mock_fit: ["T3", "T4"]
+tags: ["quantization", "w8a8", "per-channel", "per-token", "int32", "sqnr"]

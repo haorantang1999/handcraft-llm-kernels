@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>handcraft-llm-kernels · 本地无 AI 手撕算子刷题台</title>
+<!-- 零构建、无 CDN、无 import map：样式与脚本全部同源静态资源 -->
+<link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%E2%AC%A2%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+
+<header class="topbar">
+  <button type="button" class="icon-btn sidebar-toggle" id="btnSidebar" title="折叠 / 展开左侧导航" aria-label="折叠或展开左侧导航">☰</button>
+
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">⬢</span>
+    <span class="brand-text">
+      <span class="brand-title">handcraft-llm-kernels</span>
+      <span class="brand-sub">本地 · 零 AI · 手撕算子特训</span>
+    </span>
+  </div>
+
+  <div class="topbar-mid">
+    <div class="env-badges" id="envBadges" aria-label="运行环境"></div>
+    <div class="top-stats" id="topStats" aria-label="刷题统计"></div>
+  </div>
+
+  <div class="topbar-right">
+    <a class="chip chip-learn" href="/learn" title="学习中心：教学讲义、题解、答疑与扩展题库">📚 学习中心</a>
+    <button type="button" class="chip chip-due" id="dueChip" title="点击只看今日待复习题目">🔁 今日待复习 <b id="dueCount">0</b></button>
+    <div class="mode-switch" id="modeSwitch" role="tablist" aria-label="训练模式">
+      <button type="button" class="mode-btn is-active" data-mode="handcraft" role="tab" aria-selected="true">白板手撕</button>
+      <button type="button" class="mode-btn" data-mode="bughunt" role="tab" aria-selected="false">静默排错</button>
+      <button type="button" class="mode-btn" data-mode="mock" role="tab" aria-selected="false">45 分钟模拟考</button>
+    </div>
+  </div>
+</header>
+
+<div class="layout" id="layout">
+  <aside class="sidebar" id="sidebar" aria-label="题库导航">
+    <div class="sidebar-head">
+      <span class="sidebar-title">题库导航</span>
+      <span class="sidebar-sum mono" id="sidebarSum"></span>
+    </div>
+    <nav class="nav" id="navTree"></nav>
+    <div class="sidebar-foot">
+      <div class="legend">
+        <span><i class="badge badge-hc on">白</i>白板通关</span>
+        <span><i class="badge badge-bh on">排</i>排错通关</span>
+        <span>🔁 今日待复习</span>
+        <span><i class="badge badge-cuda">CUDA</i>需要 CUDA</span>
+      </div>
+    </div>
+  </aside>
+  <div class="sidebar-scrim" id="sidebarScrim" hidden></div>
+
+  <main class="main" id="main">
+    <section class="problem-head">
+      <div class="problem-head-main">
+        <div class="crumb" id="problemCrumb">—</div>
+        <h1 class="problem-title" id="problemTitle">正在载入题库…</h1>
+        <div class="problem-tags" id="problemTags"></div>
+        <pre class="signature mono" id="problemSignature" hidden></pre>
+      </div>
+      <div class="problem-head-side">
+        <div class="timer-box" id="timerBox">
+          <div class="timer-label" id="timerLabel">倒计时</div>
+          <div class="timer mono" id="timer" aria-live="off">--:--</div>
+        </div>
+        <div class="head-buttons">
+          <button type="button" class="btn btn-primary" id="btnSubmit" disabled>提交核验 <kbd>Ctrl</kbd><span class="kbd-sep">/</span><kbd>⌘</kbd><kbd>Enter</kbd></button>
+          <button type="button" class="btn btn-warn" id="btnSubmitPaper" hidden>交卷 · 核验报告</button>
+          <button type="button" class="btn btn-ghost" id="btnExitMock" hidden>退出模拟考</button>
+        </div>
+      </div>
+    </section>
+
+    <div class="mode-strip" id="modeStrip"></div>
+    <div class="banner" id="timerBanner" hidden></div>
+
+    <section class="math-panel">
+      <button type="button" class="math-toggle" id="mathToggle" aria-expanded="false" aria-controls="mathBody">
+        <span class="math-caret" id="mathCaret">▸</span>
+        <span class="math-toggle-text">⚔ 战前数学与维度卡片</span>
+        <span class="math-hint">仅公式 / shape / dtype / 禁止 API · 不含任何代码</span>
+      </button>
+      <div class="math-body" id="mathBody" hidden></div>
+    </section>
+
+    <section class="editor-panel">
+      <div class="editor-bar">
+        <span class="editor-file mono" id="editorFile">—</span>
+        <span class="editor-status" id="editorStatus">Monaco 载入中…</span>
+        <span class="editor-zero" id="editorZero" title="已显式关闭 quickSuggestions / parameterHints / suggestOnTriggerCharacters / wordBasedSuggestions / inlineSuggest / snippetSuggestions / hover / lightbulb">🛡 零补全白板</span>
+      </div>
+      <div class="editor-host" id="editorHost">
+        <div class="editor" id="editor"></div>
+      </div>
+    </section>
+
+    <section class="terminal" id="terminal">
+      <div class="terminal-head">
+        <span class="terminal-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="terminal-title">四重门禁终端 · gate terminal</span>
+        <span class="terminal-spacer"></span>
+        <button type="button" class="btn btn-mini" id="btnCopyResult" hidden>复制报错</button>
+      </div>
+      <div class="terminal-body" id="terminalBody">
+        <p class="terminal-idle">尚未提交。完成实现后按 <kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>Enter</kbd> 触发四重门禁核验：
+          Gate 1 AST 反作弊 → Gate 2 形状/边界契约 → Gate 3 数值/梯度 → Gate 4 性能与显存账本。</p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toast-wrap" id="toastWrap" role="status" aria-live="polite"></div>
+<div class="modal-root" id="modalRoot"></div>
+
+<!-- Monaco Editor 0.52.2（AMD，完全离线内置；禁止修改 web/vendor/monaco/**） -->
+<script src="/vendor/monaco/vs/loader.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

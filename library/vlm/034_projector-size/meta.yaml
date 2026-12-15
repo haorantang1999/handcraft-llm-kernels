@@ -1,0 +1,23 @@
+id: VLM034
+slug: projector-size
+title: 映射器能做多大？
+category: 映射器与对齐
+section: 三、映射器
+difficulty: Easy
+tags: [参数规模, Q-Former, 过拟合, 模块解耦]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 量级上线性或 MLP 映射器是百万级，Q-Former 约一亿级，相比 LLM 的百亿级都可忽略，这正是它的设计初衷
+  - 不该做太重的原因一：训练数据是硬上限，映射器只靠图文对训练，数据规模远小于 LLM 预训练语料，参数越多越容易过拟合表面模式（训练集对答如流、换个说法就崩）
+  - 原因二：它承担的是翻译而不是存储，如果映射器被迫背着大量语义知识，一旦换 LLM 就得重训，模块化解耦的好处就没了
+follow_ups:
+  - question: 为什么映射器参数太多反而更容易「换种说法就崩」？
+    answer: 映射器的训练数据只是图文对，规模远小于 LLM 的预训练语料；参数越多越容易记住训练集里的表面模式，而不是学到稳健的跨模态映射，表现为训练集上对答如流、换个说法或换分布就崩。
+  - question: 「映射器应该做翻译而不是存储」在工程上意味着什么？
+    answer: 如果让映射器背大量语义知识，它就不再是轻量翻译器，一旦更换 LLM 或语言模型维度就必须重训，模块化解耦的好处消失；保持轻量才能让映射器只负责把视觉特征翻译到目标 LLM 的语义空间。
+related_items: [T1-06]

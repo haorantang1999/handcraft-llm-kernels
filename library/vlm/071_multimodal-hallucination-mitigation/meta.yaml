@@ -1,0 +1,24 @@
+id: VLM071
+slug: multimodal-hallucination-mitigation
+title: 多模态幻觉怎么治？
+category: 原生架构与落地
+section: 七、原生架构与落地
+difficulty: Medium
+tags: [幻觉, 数据层, 训练层, 推理层, 遮挡实验]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 数据层：清洗图文对里的错误对齐；在指令数据里显式加入「图中没有该信息」的回答样本，教模型承认看不见——这比教它编造更难也更值钱
+  - 训练层：加大 token 级视觉监督，用 DPO 或 RL 对幻觉样本做负向偏好优化
+  - 推理层：提高有效分辨率（大量幻觉源于看不清）、用受限解码要求先引用证据再回答、或者让模型复述图中证据再给结论
+  - 诊断一律用遮挡实验和反事实测试：遮住关键区域或替换图像，若回答不变，说明模型没用视觉证据，应优先解决通路问题而不是知识问题
+follow_ups:
+  - question: 为什么「教模型承认看不见」比教它编造更难、也更值钱？
+    answer: 模型天然倾向给出流畅答案，要在图中没有对应信息时明确说「没有」，需要专门的指令样本与训练信号；但只有学会承认看不见，才能从根上压低物体幻觉，减少一本正经地编造，因此更难也更值钱。
+  - question: 多模态幻觉在推理层可以怎么干预？
+    answer: 三条：提高有效分辨率，因为大量幻觉源于看不清；用受限解码要求模型先引用图中证据再回答；或者让模型复述图中证据再给结论。三者都是让回答更依赖视觉证据，减少凭空生成。
+related_items: [T2-03, T2-04, T1-05]

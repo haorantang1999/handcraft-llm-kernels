@@ -1,0 +1,13 @@
+id: DOC001
+slug: algo-templates
+title: 算法手撕模板手册
+category: 算法模板
+description: 把 LeetCode 高频题型的识别信号、手撕模板与边界处理整理成可背诵的套路，适合在白板手撕前热身、或刷 Hot 100 遇到瓶颈时按专题回查。
+order: 1
+reading_min: 30
+source:
+  repo: Haotian14/Algorithm-Review-Handbook
+  path: docs/08-coding-leetcode.md
+  license: MIT
+  commit: d96293cccfa40cf5bb3abf8f71bd6fbe94f2efcb
+  url: https://github.com/Haotian14/Algorithm-Review-Handbook/blob/main/docs/08-coding-leetcode.md

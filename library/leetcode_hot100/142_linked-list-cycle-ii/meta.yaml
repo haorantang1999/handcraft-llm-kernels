@@ -1,0 +1,38 @@
+id: LC142
+number: 142
+slug: linked-list-cycle-ii
+title: 环形链表 II
+difficulty: Medium
+topics:
+- 链表
+- 快慢指针
+pattern: 链表
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/linked-list-cycle-ii/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#142
+freq:
+  rank: 38
+  value: 170
+  companies:
+  - 字节跳动
+  - 美团
+  - 快手
+  - 腾讯
+  - 百度
+  - 京东
+  - 微软
+  - 虾皮
+core:
+  kind: function
+  className: Solution
+  method: detectCycle
+  params:
+  - name: head
+    type: list
+  returns: int
+  mutates: -1
+compare: exact
+summary: 快慢指针：相遇后让头指针与慢指针同步前进，再次相遇处即环入口。时间 O(n) / 空间 O(1)。

@@ -1,0 +1,23 @@
+id: VLM062
+slug: content-adaptive-compression
+title: 内容自适应压缩怎么落地？
+category: 模型拆解
+section: 六、系列模型拆解
+difficulty: Medium
+tags: [内容自适应, 路由, 压缩率, Token预算]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 先判断图像的信息密度，再决定压多少 token：用轻量模块（特征统计或小网络）打分，简单自然图归入低分辨率通道压得更狠，文档和密集目标图走高清通道保留更多 token
+  - 意义：固定压缩率两头都亏，内容自适应等于给每张图分配与信息量匹配的算力预算
+  - 取舍：路由本身的成本必须极低——如果判断复杂度要跑一遍完整编码，省下来的算力就全赔回去了；实践中多用简单可学习门或统计量做粗分
+follow_ups:
+  - question: 内容自适应压缩落地的最大难点是什么？
+    answer: 是路由成本控制：如果判断图像复杂度本身就要跑一遍完整编码，省下来的算力全赔回去；所以实践中用特征统计或简单可学习门做粗分，先用「文档型/自然图型」二分类拿到大部分收益。
+  - question: 为什么说内容自适应等于给每张图分配算力预算？
+    answer: 固定压缩率假设所有图信息密度一样，必然在简单图上浪费算力、在复杂图上丢信息；内容自适应先估信息量再定压缩率，简单图少给 token、文档图多给 token，使 token 预算与图像信息量匹配。
+related_items: [T1-05]

@@ -1,0 +1,132 @@
+id: T2-01
+track: T2
+slug: masked_sft_causal_ce_loss
+title: 多轮对话 SFT Shift-Logits 交叉熵 Loss (手写 LogSumExp 数值稳定版)
+difficulty: Medium
+time_limit_min: 20
+requires_grad: true
+requires_cuda: false
+
+signature: "def causal_sft_loss(logits: torch.Tensor, labels: torch.Tensor, ignore_index: int = -100) -> torch.Tensor"
+
+banned_calls:
+  - F.cross_entropy
+  - nn.CrossEntropyLoss
+  - F.log_softmax
+
+core_formula: |
+  # 1) Shift 错位：位置 t-1 的 logits 负责预测位置 t 的 label（自回归因果语言建模）
+  shift_logits = logits[:, :-1, :]        # [B, S-1, V]
+  shift_labels = labels[:, 1:]            # [B, S-1]
+
+  # 2) 有效 token 掩码与分母
+  m[b, t] = 1[ shift_labels[b, t] != ignore_index ]      (ignore_index 默认 -100)
+  N_valid = Σ_{b,t} m[b, t]                              （不是 B*(S-1)！）
+
+  # 3) 手写数值稳定 log-softmax（先减行最大值，再 log-sum-exp）
+  M[b, t]      = max_v shift_logits[b, t, v]
+  LSE[b, t]    = M[b, t] + log( Σ_v exp( shift_logits[b, t, v] - M[b, t] ) )
+  token_loss   = LSE[b, t] - shift_logits[b, t, shift_labels[b, t]]     # = -log p(target)
+
+  # 4) 掩码平均；N_valid == 0 时直接返回 0.0（不产生 0/0 = NaN）
+  L = ( Σ_{b,t} m[b, t] · token_loss[b, t] ) / N_valid
+
+io_contract:
+  inputs:
+    - name: logits
+      shape: "[B, S, V]  （V = vocab_size 词表大小）"
+      dtype: "float32（低精度输入内部提升到 float32 后计算）"
+      note: "必须支持非连续（transpose 后）张量；S 轴为序列位置，V 轴为词表 logits 轴"
+    - name: labels
+      shape: "[B, S]，与 logits 的 (B, S) 完全一致"
+      dtype: "torch.int64"
+      note: "取值 ∈ [0, V) 为监督 token，-100 表示不参与 loss（prompt / padding / 图像 patch 位置）"
+  outputs:
+    - name: loss
+      shape: "标量 0-dim Tensor ()"
+      dtype: "float32"
+      note: "对有效 token 求平均交叉熵；全部 token 被 ignore 时恰为 0.0；与 logits 计算图保持连接"
+
+roofline: |
+  SFT 交叉熵的算术强度极低，是典型 Memory-bound 算子：
+  FLOPs ≈ B·(S−1)·V 次 exp + 加法 + 一次 gather（约 3~4 FLOPs / logit），
+  访存量 ≈ B·S·V·bytes（每个 logit 只需读一次）。算术强度 ≈ 3~4 FLOPs/byte，
+  远低于 H100 的 ~295 FLOP/byte 拐点，性能上限 = logits 张量字节数 / HBM 带宽。
+  具体数字：B=32, S=2048, V=152064, FP16 的 logits 张量
+  = 32 · 2048 · 152064 · 2 B ≈ 19.9 GB；在 3.35 TB/s 的 H100 上仅读取就需 ≈ 5.9 ms，
+  而对应 FLOPs ≈ 32·2047·152064·4 ≈ 40 GFLOP 只需 ≈ 0.04 ms —— 差 100 倍以上。
+  因此工业实现（如 Liger / FusedLinearCrossEntropy）都走 "不物化完整 logits + 融合 logsumexp"
+  的路线；同时分母必须精确等于有效 token 数，否则不同长度样本会被隐式加权。
+
+edge_cases:
+  - "严格执行 logits[..., :-1, :] 与 labels[..., 1:] 错位预测对齐"
+  - "某个样本全部为 ignore_index=-100 时返回 0.0 而非除零产生 NaN"
+  - "Logits 含极值 [-1000, 1000]"
+  - "分母必须是有效非 -100 token 数量，而不是 B*(S-1)"
+  - "非连续 logits / labels（transpose 后的 view）必须能直接处理"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "分母用了总 Token 数 B*(S-1) 而非有效非 -100 Token 数"
+    root_cause: |
+      token_loss.sum() 已经是"被 mask 的 NLL 之和"，但最后除以了全部错位位置数
+      B * (S - 1)（等价于把 ignore 位置的 0 也当成样本参与了平均），
+      而不是除以 valid_mask.sum()。
+      当该 batch 没有 ignore 位置时两者恰好相等，常规全监督输入下结果完全正确；
+      一旦存在 prompt / padding / 图像 patch 掩码，loss 就被系统性缩小
+      N_valid / (B*(S-1)) 倍。工程上等价于"有效学习率随 prompt 占比漂移"，
+      并且不同长度样本的权重被隐式篡改，梯度尺度不再稳定。
+    symptom: "带 ignore 位置的数据上 loss 偏小（偏小比例等于有效 token 占比），不报错、不产生 NaN"
+    detection: "Gate 3 的 prime 用例（含大量 -100 且整条样本被 ignore）前向数值不匹配 -> NUMERICAL_FAIL"
+  - variant: 2
+    file: buggy_2.py
+    title: "忘记做 :-1 / 1: 的 Shift 错位，位置 t 的 logits 预测了位置 t 的自身 label"
+    root_cause: |
+      shift_logits 与 shift_labels 都按完整 [B, S] 取用（没有 logits[:, :-1, :]
+      与 labels[:, 1:]），于是第 t 个位置的 logits 直接去拟合第 t 个位置自己的 label。
+      这正是语言模型训练里最经典的"标签泄露（label leakage）"事故：模型只要抄当前输入
+      就能把 loss 压到接近 0，自回归 next-token 预测能力完全没有被训练到。
+      形状、dtype、有限性全部合法，所以静态检查与常规 smoke 都发现不了。
+    symptom: "loss 异常偏低（泄露），训练收敛后推理质量崩塌；前向无异常、无 NaN"
+    detection: "Gate 3 的 normal / prime 用例与错位基准数值不符 -> NUMERICAL_FAIL"
+
+defense_qa:
+  - question: "在多轮图文 VLM SFT 微调中，图像 Patch 位置和 User Prompt 位置的 labels 应该设为什么？哪些位置真正参与梯度回传？"
+    answer: |
+      只有"模型需要生成的 Assistant 回答 token"位置保留真实 token id；
+      System Prompt、User 轮次、图像占位符（<image> / image_pad 连续 patch token）、
+      以及 batch 内的 padding 位置，其 labels 一律置为 ignore_index=-100。
+      计算时先做 shift：位置 t-1 的 logits 预测位置 t 的 label，因此序列首 token
+      （以及任何没有前驱监督目标的位置）天然不产生 loss。梯度只会从
+      "labels != -100 且 t >= 1" 的位置回传到对应 logits，再经 LM head 回传到 hidden states。
+      图像 patch 本身通过视觉编码器前向参与计算，但它们的输出位置不承担 CE 监督（不产生 loss 梯度），
+      只有后续文本 token 的注意力回看时才间接影响视觉侧梯度（若视觉塔未冻结）。
+    calculation: |
+      设一条样本 S=1024 token，其中 User prompt 300、图像 patch 256、Assistant 回答 468。
+      有效监督 token 数 N_valid = 468 - 1（首 token 无前驱）≈ 467；
+      错位位置总数 = 1023，若误用 B*(S-1) 做分母，loss 被缩小 1023/467 ≈ 2.19 倍。
+      若同一 batch 里另一条短样本只有 60 个回答 token（N_valid=59），
+      两条样本被"等权平均"后实际 token 权重比变成 467 : 59 ≈ 7.9 : 1，
+      而正确实现是 1 : 1（每个 token 权重相同）。这就是分母写错带来的隐式样本重加权。
+
+  - question: "为什么 SFT 的交叉熵要在 float32 里手写 logsumexp？直接 exp(logits) 再 log 会怎样？"
+    answer: |
+      因为 logits 的动态范围可以远超 fp16/bf16 的指数范围：长上下文 + 温度缩放后，
+      单个位置上最大 logit 到 60~100 很常见，fp16 的 exp(100) 直接溢出为 Inf，
+      而 fp16 的 exp(-1000) 会下溢成 0。若先 exp 再 log，还会出现
+      "所有项都下溢 -> sum=0 -> log(0)=-Inf" 的经典 NaN 来源。
+      数值稳定写法：先减去该行最大值 M，使指数参数全部 <= 0，
+      exp 结果落在 (0, 1]，求和永远不会溢出，最后再把 M 加回来；
+      bf16 只有 7 bit 尾数，因此归约（sum / exp）必须在 float32 中做。
+      本题还要求用 gather 取出目标 logit（而非对 one-hot 做乘法），把 O(V) 的额外内存降到 O(1)。
+    calculation: |
+      以某行 logits = [1000, 0, -1000] 为例：
+      不稳定写法 exp(1000) = Inf -> sum = Inf -> log(Inf) = Inf -> loss 出现 Inf/NaN；
+      稳定写法 M = 1000，指数参数为 [0, -1000, -2000]，
+      Σ exp = 1 + 0 + 0（后两项在 fp32 下下溢为 0）-> log(Σ) = 0，
+      LSE = 1000 + 0 = 1000。若目标 logit = -1000，则 token loss = 1000 - (-1000) = 2000，
+      整个过程没有出现任何 Inf，误差被严格限制在最大 logit 与次大 logit 的 gap 上。
+
+mock_fit: ["T2", "T1"]
+tags: ["sft", "cross-entropy", "logsumexp", "numerical-stability", "masking", "memory-bound"]

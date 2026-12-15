@@ -1,0 +1,23 @@
+id: VLM066
+slug: judge-native-multimodal
+title: 怎么判断一个模型是不是"真原生"？
+category: 原生架构与落地
+section: 七、原生架构与落地
+difficulty: Hard
+tags: [原生多模态, 判据, 数据配比, 模态对称性]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 三条可操作判据：训练起点（是否从随机初始化联合训练，而非拼接已训好的单模态模型）；数据配比（是否按比例混合大规模纯文本与多模态数据，只有联合训练才需要处理，是硬指标）；模态对称性（理解与生成是否用同一套表示，而非理解一个模型、生成再挂一个）
+  - 要区分三个概念：原生多模态强调训练方式，全模态（Omni）强调覆盖的模态数量，统一理解生成强调任务范围；三者可以独立成立
+  - 市面上很多宣称「原生」的模型其实只是在预训练末期加了点多模态数据，第二条判据最能戳穿这一点
+follow_ups:
+  - question: 为什么「数据配比」最能戳穿伪原生模型？
+    answer: 只有真正从随机初始化做联合训练的模型，才需要处理「纯文本 vs 多模态数据按比例混合」以防语言能力退化；在预训练末期追加多模态数据的模型没有这套配比工程，因此这条判据最能识别伪原生。
+  - question: 原生多模态、全模态（Omni）、统一理解生成三者是什么关系？
+    answer: 三者分别强调不同维度：原生多模态强调训练方式（是否联合训练），全模态（Omni）强调覆盖的模态数量，统一理解生成强调任务范围；它们可以独立成立，不能互相替代或混为一谈。
+related_items: []

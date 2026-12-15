@@ -1,0 +1,24 @@
+id: VLM019
+slug: speech-tokenizer-vs-whisper-encoder
+title: 语音 Tokenizer 和 Whisper 编码器有什么区别？
+category: 视觉编码器
+section: 二、编码器
+difficulty: Medium
+tags: [语音Token, RVQ, 语音生成, 语音理解]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 输出形式不同：Whisper 编码器给连续特征向量，语音 Tokenizer 给离散的码本索引
+  - 语音 Tokenizer 通常用残差向量量化（RVQ）：第一层量化器编码主要信息，后续层逐级编码残差，多个码本叠加逼近原始声学特征；代表有 EnCodec、SoundStream、Mimi、SpeechTokenizer
+  - 用途差别大：连续特征适合理解（保留声学细节）；离散 token 适合生成（可被自回归 LLM 直接预测）
+  - 选型看任务：要理解用编码器，要生成用 Tokenizer
+follow_ups:
+  - question: 语音 Tokenizer 为什么通常采用多层残差向量量化，而不是只用一个码本？
+    answer: 单层码本容量有限，量化后声学细节损失大；RVQ 让第一层先编码主要信息，后续层逐级编码前一层剩下的残差，多个码本叠加起来逼近原始声学特征，在压缩率和保真度之间取得平衡。
+  - question: 如果要做实时语音对话助手，前端应该怎么选？
+    answer: 要生成语音时，需要离散 token 交给自回归 LLM 直接预测，选语音 Tokenizer；要理解用户语音时，连续编码器特征保留声学细节更合适。实际系统常将两者配合：编码器负责理解，离散 token 与声码器负责生成。
+related_items: [T3-02, T3-03]

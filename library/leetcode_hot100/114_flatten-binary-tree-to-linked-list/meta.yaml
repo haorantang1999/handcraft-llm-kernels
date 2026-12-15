@@ -1,0 +1,38 @@
+id: LC114
+number: 114
+slug: flatten-binary-tree-to-linked-list
+title: 二叉树展开为链表
+difficulty: Medium
+topics:
+- 二叉树
+- 链表
+pattern: 二叉树
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/flatten-binary-tree-to-linked-list/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#114
+freq:
+  rank: 127
+  value: 47
+  companies:
+  - 字节跳动
+  - 美团
+  - 快手
+  - 微软
+  - 阿里巴巴
+  - 腾讯
+  - 猿辅导
+  - 百度
+core:
+  kind: function
+  className: Solution
+  method: flatten
+  params:
+  - name: root
+    type: tree
+  returns: void
+  mutates: 0
+compare: exact
+summary: 原地展开（莫里斯式）：把左子树最右节点接到 cur 的右孩子，左子树移到右孩子位置，直到 cur 无左子树。时间 O(n) / 空间 O(1)。

@@ -1,0 +1,165 @@
+id: T0-03
+track: T0
+slug: bpe_tokenizer_merge
+title: 手写 Byte-Pair Encoding (BPE) 词表训练与编码循环
+difficulty: Medium
+time_limit_min: 25
+requires_grad: false
+requires_cuda: false
+
+signature: "def train_and_encode_bpe(corpus: list[str], num_merges: int, text: str) -> list[int]"
+
+banned_calls:
+  - tiktoken
+  - tokenizers
+  - transformers
+
+core_formula: |
+  初始字母表：A = sorted({c | c ∈ 某个 corpus word})，字符 c 的 id = A 中的下标（按码点升序）。
+  训练第 r 轮（r = 0, 1, ..., num_merges-1）：
+      counts[(u, v)] = Σ_words freq(w) · #{i : w[i] = u, w[i+1] = v}     # 每个相邻窗口计一次（窗口可重叠）
+      pair* = argmax_{(u,v)} counts[(u,v)]                             # 并列时按 (u, v) 字典序升序
+      new_id = A + r；merges.append((u*, v*, new_id))
+      对每个 word 序列执行非重叠、从左到右替换：(u*, v*) -> new_id
+  编码 text：
+      seq = [id(c) for c in text]                                      # c 必须已登录，否则 ValueError
+      for (u, v, new_id) in merges（严格按训练顺序）:
+          seq = 非重叠从左到右把 seq 中所有 (u, v) 替换为 new_id
+      return seq
+
+  关键点：merge 列表的下标就是"合并优先级"；编码是"按优先级重放合并历史"，
+  既不是贪心最长匹配，也不是一趟扫描同时合并所有 pair。
+
+io_contract:
+  inputs:
+    - name: corpus
+      shape: "list[str]，长度任意（可为 0），单词长度任意（空串自动跳过）"
+      dtype: "str"
+      note: "重复出现的词按出现次数加权统计频次；纯 Python 题，无张量"
+    - name: num_merges
+      shape: "标量 int"
+      dtype: "int"
+      note: ">= 0；实际可合并 pair 数不足时提前收敛；< 0 抛 ValueError"
+    - name: text
+      shape: "待编码字符串"
+      dtype: "str"
+      note: "空串返回 []；含未在 corpus 出现过的字符时抛 ValueError（不静默替换为 unk）"
+  outputs:
+    - name: token_ids
+      shape: "list[int]，长度随 merge 结果而定（1 <= len <= len(text)）"
+      dtype: "list[int]"
+      note: "字符 id 为 0..A-1，合并 token id 按合并轮次从 A 开始递增"
+
+roofline: |
+  本题是纯 CPU 字符串/哈希表算法，瓶颈是"每轮对全语料重新统计 + 重新合并"的
+  内存扫描带宽，而不是 GPU 算力；但它与生产分词器训练的账本同构：
+  - 朴素训练：设语料符号总量 N（词频加权），合并 M 轮，每轮两次全量扫描
+    （统计 pair + 应用合并），复杂度 O(M·N)，且每轮都要重建 pair 频次表。
+    以 RedPajama 级别 1GB 文本（≈1e9 字符）、M=32000 计算：
+    朴素扫描量 ≈ 2 × 1e9 × 32000 = 6.4e13 次窗口操作，单核 1e9 op/s 需要 ~18 小时，
+    完全不可接受。
+  - 工业实现（HF tokenizers / SentencePiece）：维护 pair -> 出现位置倒排索引 +
+    频次最大堆，每合并一个 pair 只更新受影响的局部 pair 计数，
+    总更新量近似 O(N + M log M)；再加多线程分片统计，30k merges 可在几分钟内完成。
+  - 编码：朴素按优先级逐轮扫描 O(M·T)；用 merge 优先级 trie（最大匹配深度受限）后
+    是 O(T · L_max)，T=4096 token 的 prompt、M=32000 时：
+    朴素 32000 × 4096 ≈ 1.3e8 次比较 vs trie 版本 ~4096 × 4 ≈ 1.6e4 次，
+    推理侧首 token 延迟差异在毫秒级。
+
+edge_cases:
+  - "连续三个相同字符如 'aaa' 合并时不可重复重叠计数"
+  - "编码阶段必须严格按照 merge 优先级顺序而非贪心最长匹配"
+  - "num_merges=0 时退化为纯字符级编码"
+  - "num_merges 超过实际可合并 pair 数时提前收敛、不得报错"
+  - "空文本返回 []；文本含训练语料未出现的字符时抛 ValueError"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "编码阶段按当前序列从左到右单趟替换，而非按 merge 优先级逐轮合并"
+    root_cause: |
+      编码时把整张 merge 表压成 dict[(u,v)] -> new_id，然后一趟从左到右扫描：
+      命中 pair 就输出合并 token 并跳过两个符号。这样得到的合并 token 永远不会再和
+      后续 merge 表中的邻居结合（优先级算法会：先 (b,c)->3，再 (a,3)->4），
+      而且字符串中更靠左的低优先级 pair 可能被提前合并，破坏高优先级 pair 的出现。
+      merge 列表下标所承载的优先级信息被完全丢弃；常规输入下 token id 全部合法，
+      所以不报错，只有涉及多轮链式合并的文本才会暴露。
+    symptom: "text 被编码成错误的分词序列（token 数量/内容均与标准 BPE 不同），但每个 id 都合法、无异常"
+    detection: "Gate 2 输出结构比对：degenerate_priority_order 用例（corpus=['abc','abc','bc']，text='abc'）期望长度 1 的 [4]，实际返回长度 2 的 [0,3]，token 数不同导致 list 结构不匹配 → SHAPE_ERROR"
+  - variant: 2
+    file: buggy_2.py
+    title: "统计相邻 pair 时跳过重叠窗口，连续相同字符漏计频次"
+    root_cause: |
+      _count_pairs 在统计完一个相邻 pair 后，如果两个符号相同就 `index += 2`，
+      把重叠窗口 (index+1, index+2) 一并跳过：'aaa' 的 (a,a) 只计 1 次（应为 2），
+      'aaaa' 只计 2 次（应为 3）。重复字符的 pair 频次被系统性低估后，最高频 pair
+      的排名可能改变（"aaa" 与 "bab"/"bab" 构造的并列频次被打破），整张 merge 表
+      从第一轮起就偏移，最终编码出的 token id 与标准 BPE 不同。
+    symptom: "含连续重复字符的语料训练出的 merge 表错误、编码结果偏移；无连续重复字符时完全正确"
+    detection: "Gate 3 数值比对：degenerate_triple_run 用例（corpus=['aaa','bab','bab']，text='aaab'）期望 [2,3]，实际返回 [4,2] → NUMERICAL_FAIL"
+
+defense_qa:
+  - question: "为什么多模态大模型在接入离散图像 Tokenizer (VQ-VAE tokens) 时只需扩展 Embedding 矩阵而无需改动 BPE 合并逻辑？"
+    answer: |
+      因为文本分词与图像离散化是两条完全独立的 token 生产流水线，只在"token id -> Embedding
+      行向量"这一层汇合：
+      1. 文本侧：BPE 在字节/字符符号序列上学习合并规则，产出的 id 落在文本词表 [0, V_text)；
+      2. 图像侧：ViT/CNN 特征经 VQ-VAE codebook 最近邻量化，直接得到 codebook 下标
+         [0, V_codebook)，是"查表"而不是"合并"，没有任何相邻 pair 的统计与合并语义；
+      3. 多模态模型只需把 Embedding 矩阵从 V_text 扩到 V_text + V_codebook，
+         图像 codebook 下标整体平移 V_text 后直接查表；BPE 的 merge 表只作用于文本分支，
+         完全不需要感知图像 token 的存在；
+      4. 反向生成时，文本头输出限制在文本 token 区间做 BPE detokenize，图像头输出
+         走 codebook 解码，二者由模态标记/特殊 token 切换。
+      换言之，BPE 合并逻辑的输入永远只是"字符/字节序列"，图像离散 token 从生成方式上
+      就不进入 BPE 循环。
+    calculation: |
+      以 Qwen2.5-VL 量级为例：文本词表 V_text = 152,064，hidden = 4096，FP16：
+      原 Embedding 矩阵 = 152,064 × 4096 × 2B ≈ 1.246 GB。
+      新增 V_codebook = 8,192 个视觉 token：增量 = 8,192 × 4096 × 2B ≈ 67.1 MB，
+      仅占原矩阵的 8192 / 152064 ≈ 5.4%；而 merge 表大小（32k merges）不变。
+      若反过来把图像 token 塞进 BPE 训练语料，不但在数学上无意义（codebook 下标间
+      不存在"相邻 pair"），还会污染 32,000 条 merge 的频次统计。
+
+  - question: "BPE 训练的天真 O(M·N) 实现为什么在生产规模跑不动？HF tokenizers / SentencePiece 怎么做增量优化？"
+    answer: |
+      天真实现每轮都要重新统计所有相邻 pair 的频次再重新合并，复杂度 O(M·N)，
+      N 是语料符号总量、M 是 merge 次数，并且每轮都重建 O(N) 的 pair 表。
+      生产实现的优化：
+      1. 首次扫描建立 pair -> 出现位置的倒排索引与频次表 O(N)；
+      2. 用最大堆/优先队列按频次取下一对 O(log (#pairs))；
+      3. 合并时只重建"被合并位置附近"的 pair 计数（最多常数个），
+         其余 pair 的频次不变，因此总更新量近似 O(N + M log M)；
+      4. 多线程按语料分片统计后合并计数，最后单线程按确定性规则串行化 merge 顺序；
+      5. 编码侧把 merge 表编译成优先级 trie/自动机，O(T·L_max) 完成编码。
+    calculation: |
+      规模：N = 1e9 字符，M = 32,000 merges。
+      天真实现：每轮 2 次全量扫描（统计 + 合并）≈ 2 × 1e9 × 32,000 = 6.4e13 次窗口操作；
+      单核按 1e9 op/s 估算 ≈ 64,000 秒 ≈ 17.8 小时。
+      增量实现：初始全量扫描 1e9 次 + 每次合并只触碰局部（假设每 merge 常数 100 次更新）
+      = 32,000 × 100 = 3.2e6 次，总计 ≈ 1.00003e9 次，约 1 秒级（多线程再除以核数）。
+      编码侧：T=4096、朴素 O(M·T) = 32,000 × 4096 ≈ 1.31e8 次比较；
+      trie 版本 O(T·L_max) ≈ 4096 × 4 ≈ 1.6e4 次，快约 8,000 倍。
+
+  - question: "为什么编码必须严格按 merge 优先级逐轮应用？如果改成'贪心最长匹配'或'一趟扫描合并所有 pair'会怎样？"
+    answer: |
+      BPE 的词表是"合并历史"的函数：第 r 轮合并出的 token 依赖前 r-1 轮已经合并好的
+      符号序列，因此编码端必须按同一顺序重放这 M 条合并规则，才能保证与训练语料上的
+      切分结果一致（训练/推理同分布）。
+      - 一趟扫描同时套用所有 merge 规则：合并出的 token 不会与后续规则结合，
+        且靠左的低优先级 pair 会抢先合并、破坏高优先级 pair 的出现，切分错误；
+      - 贪心最长匹配：只保留 merge 生成的 token 字符串，丢失了"谁能先合并"的优先级，
+        会把 (a, bc) 这种只有在 bc 先合并后才存在的 token 提前匹配掉，同样错误。
+      正确实现等价于依次执行 merges[i] 的全局非重叠替换；工程上用优先级 trie 加速时，
+      每个节点携带 merge rank，匹配时选择 rank 最小的候选。
+    calculation: |
+      例：corpus=['abc','abc','bc']，训练得 merges = [(b,c)->3, (a,3)->4]。
+      优先级算法：'abc' -> [a, (bc)] -> [(abc)] = [4]。
+      单趟扫描：'abc' 只会命中 (b,c) -> [0,3]（token 数 2 而非 1）。
+      若 M=32,000 条 merge、平均每条 token 串长度 ≤ 4，则 trie 深度 ≤ 4、
+      编码 4096 token 的文本最多 4096 × 4 ≈ 1.6e4 步；
+      而"按优先级逐轮扫描"需要 32,000 轮 × 至多 4096 符号 ≈ 1.31e8 步，
+      两者都对，但前者是生产推理的默认实现。
+
+mock_fit: ["T0", "T1"]
+tags: ["tokenizer", "bpe", "merge-priority", "nlp", "data-structure"]

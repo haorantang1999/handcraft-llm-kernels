@@ -1,0 +1,24 @@
+id: VLM064
+slug: glm-v-reasoning-multimodal
+title: GLM-V 那套推理型多模态能学什么？
+category: 模型拆解
+section: 六、系列模型拆解
+difficulty: Medium
+tags: [推理型多模态, 强化学习, 可验证奖励, 长链推理]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 把长链推理引入多模态问答：模型先输出一段思考过程（拆解题目、检查图中证据、自我验证）再给答案
+  - 训练上不用监督微调去模仿推理格式，而是用强化学习优化推理质量——因为模仿只能学到形式，强化学习才有可能让模型学会「什么时候该多看一眼图」
+  - 奖励设计坚持可验证原则：数学题、图表数值题、坐标定位题等有确定答案的任务可用规则或代码判分，奖励信号干净、不容易被刷；开放式视觉描述很难验证，容易钻空子
+  - 可迁移结论：优先为可验证的多模态任务做 RL，开放任务仍以 SFT 为主
+follow_ups:
+  - question: 推理型多模态为什么用强化学习而不是只用 SFT 模仿推理格式？
+    answer: SFT 模仿只能学到推理的外在形式，模型未必真的在关键处看图；强化学习直接优化推理质量与结果，才有可能让模型学会「什么时候该多看一眼图」，但前提是奖励可验证、信号干净。
+  - question: 为什么开放式视觉描述不适合直接上可验证奖励的 RL？
+    answer: 开放式描述没有唯一确定答案，很难用规则或代码判分，奖励信号不可靠、容易被钻空子；相比之下数学题、图表数值题、坐标定位题有确定答案，适合规则/代码判分，所以开放任务仍以 SFT 为主。
+related_items: [T2-04, T2-03]

@@ -1,0 +1,77 @@
+{
+  "core": [
+    {
+      "args": [
+        "23"
+      ],
+      "expected": [
+        "ad",
+        "ae",
+        "af",
+        "bd",
+        "be",
+        "bf",
+        "cd",
+        "ce",
+        "cf"
+      ]
+    },
+    {
+      "args": [
+        "2"
+      ],
+      "expected": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "args": [
+        ""
+      ],
+      "expected": []
+    },
+    {
+      "args": [
+        "79"
+      ],
+      "expected": [
+        "pw",
+        "px",
+        "py",
+        "pz",
+        "qw",
+        "qx",
+        "qy",
+        "qz",
+        "rw",
+        "rx",
+        "ry",
+        "rz",
+        "sw",
+        "sx",
+        "sy",
+        "sz"
+      ]
+    }
+  ],
+  "acm": [
+    {
+      "input": "23\n",
+      "output": "ad\nae\naf\nbd\nbe\nbf\ncd\nce\ncf\n"
+    },
+    {
+      "input": "2\n",
+      "output": "a\nb\nc\n"
+    },
+    {
+      "input": "\n",
+      "output": ""
+    },
+    {
+      "input": "79\n",
+      "output": "pw\npx\npy\npz\nqw\nqx\nqy\nqz\nrw\nrx\nry\nrz\nsw\nsx\nsy\nsz\n"
+    }
+  ]
+}

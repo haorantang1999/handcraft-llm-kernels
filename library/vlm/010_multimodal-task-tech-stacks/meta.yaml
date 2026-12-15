@@ -1,0 +1,24 @@
+id: VLM010
+slug: multimodal-task-tech-stacks
+title: 四类任务的技术栈有什么不一样？
+category: 基础概念
+section: 一、多模态的基本盘
+difficulty: Medium
+tags: [技术栈, 检索, 条件生成, 交互]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 检索类：难点在召回排序与索引规模，架构最轻，双塔模型就够，根本不需要 LLM
+  - 理解生成类：难点在幻觉与细粒度定位，是当前 MLLM 的主战场
+  - 条件生成类：难点在可控性与一致性，需要扩散或流匹配生成器，与理解类模型是两套东西
+  - 交互类：难点在端到端时延与可打断，工程复杂度最高，通常要级联或全双工流式架构
+follow_ups:
+  - question: 为什么检索类任务不需要上 LLM？
+    answer: 检索的输出是排序结果，双塔编码后做向量近邻搜索即可完成，难点在召回、排序与索引规模；引入 LLM 既不天然提供可索引结构，又会显著抬高成本，所以检索用双塔、理解推理才用融合式 MLLM。
+  - question: 交互类为什么工程复杂度最高？
+    answer: 它要同时处理图、语音、文本输入并输出任意模态，还要求端到端低时延、可打断；通常要级联多个模型或做全双工流式架构，链路长、同步难，因此复杂度高于单轮的理解生成或条件生成。
+related_items: [T1-07]

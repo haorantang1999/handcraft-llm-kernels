@@ -1,0 +1,24 @@
+id: VLM050
+slug: itc-itm-lm
+title: ITC、ITM、LM 三个目标各管什么？
+category: 基石模型
+section: 五、基石模型
+difficulty: Medium
+tags: [ITC, ITM, LM, 难负样本挖掘]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - ITC 在单模态编码器上做：学够用的粗略对齐，把图文拉进同一空间、支撑检索，便宜高效但缺细粒度
+  - ITM 在图-文编码器上做：用二分类头判断图文是否真配，是细粒度的，必须逐区域核对，补上 ITC 的短板
+  - LM 在图-文解码器上做：赋予模型生成能力
+  - ITM 的关键技巧是难负样本挖掘：负样本不随机取，而是取同批次里 ITC 相似度最高的错配样本，逼模型学细微差别，否则任务太简单什么也学不到
+follow_ups:
+  - question: ITM 为什么一定要做难负样本挖掘？
+    answer: 如果负样本随机取，图文差异通常很大，二分类任务太简单，模型学不到细粒度差别；取同批次里 ITC 相似度最高的错配样本作为难负样本，逼模型逐区域核对细微差异，才能补上 ITC 的短板。
+  - question: ITC 和 ITM 在检索链路里是什么关系？
+    answer: ITC 学的是粗对齐、成本低，负责在向量空间里快速粗筛候选；ITM 做细粒度二分类匹配，可以在 ITC 粗筛之后做一轮精排，所以 BLIP 的检索通常优于纯 CLIP。
+related_items: [T1-07, T2-01]

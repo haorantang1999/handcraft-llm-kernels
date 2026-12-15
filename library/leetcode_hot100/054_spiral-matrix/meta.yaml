@@ -1,0 +1,37 @@
+id: LC054
+number: 54
+slug: spiral-matrix
+title: 螺旋矩阵
+difficulty: Medium
+topics:
+- 矩阵
+pattern: 矩阵
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/spiral-matrix/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#54
+freq:
+  rank: 23
+  value: 256
+  companies:
+  - 字节跳动
+  - 美团
+  - 腾讯
+  - 快手
+  - 拼多多
+  - 猿辅导
+  - 滴滴
+  - 微软
+core:
+  kind: function
+  className: Solution
+  method: spiralOrder
+  params:
+  - name: matrix
+    type: int[][]
+  returns: int[]
+  mutates: -1
+compare: exact
+summary: 按层收缩：维护上下左右四个边界，按 右→下→左→上 遍历一圈后收缩，任一方向耗尽即停止。时间 O(mn) / 空间 O(1)（不计返回数组）。

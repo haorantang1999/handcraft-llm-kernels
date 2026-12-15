@@ -1,0 +1,156 @@
+id: T4-03
+track: T4
+slug: triton_fused_rmsnorm_fwd
+title: "Triton 融合算子：RMSNorm + 残差相加融合前向 Kernel"
+difficulty: Medium
+time_limit_min: 30
+requires_grad: false
+requires_cuda: true
+
+signature: "def triton_fused_add_rmsnorm(x: torch.Tensor, residual: torch.Tensor, weight: torch.Tensor, eps: float = 1e-6) -> tuple[torch.Tensor, torch.Tensor]"
+
+banned_calls:
+  - F.rms_norm
+  - nn.RMSNorm
+
+core_formula: |
+  对每一行 r（行内最后一维 D 是归一化轴）：
+      h[r, j]      = x[r, j] + residual[r, j]          # 新残差流，必须写回
+      mean_sq[r]   = (1 / D) * sum_j h[r, j]^2         # 注意分母是真实 D，不是 BLOCK_SIZE
+      out[r, j]    = h[r, j] * rsqrt(mean_sq[r] + eps) * weight[j]
+
+  一次 kernel 启动同时产出两个张量：out（RMSNorm 输出）与 h（累加后的新残差），
+  这正是 vLLM / SGLang 推理引擎每层都调用的 fused_add_rmsnorm。
+
+  Kernel 语义（一个 program 处理一整行）：
+      row   = program_id(0)
+      cols  = arange(0, BLOCK_SIZE)                # BLOCK_SIZE = next_power_of_2(D)
+      mask  = cols < D
+      h     = load(x, mask, other=0.0) + load(residual, mask, other=0.0)   # float32
+      store(h_ptr, h, mask)                         # 写回新残差
+      mean_sq = sum(h * h) / D                      # 越界 lane 的 h 已置 0，不污染平方和
+      out = h * rsqrt(mean_sq + eps) * load(weight, mask)
+
+  三个铁律：
+  1) 均方值必须除以真实特征维度 D（如 3584），而不是扩充后的 BLOCK_SIZE（4096）；
+  2) 越界 lane 必须在平方和之前置 0（load 的 other=0.0 + mask）；
+  3) 归约统计量必须在 float32 中累加并做 rsqrt，低精度输入下才不溢出/不失精。
+
+io_contract:
+  inputs:
+    - name: x
+      shape: "[..., D]（D = hidden_size，最后一维是归一化轴）"
+      dtype: "float32 / float16 / bfloat16"
+      note: "必须支持非连续（transpose 视图）输入；D 可为 3584 这类非 2 次幂"
+    - name: residual
+      shape: "与 x 完全一致"
+      dtype: "与 x 一致"
+      note: "残差流；h = x + residual 需要写回给下一层"
+    - name: weight
+      shape: "[D]"
+      dtype: "与 x 一致（或 float32）"
+      note: "RMSNorm 的可学习缩放 gamma"
+    - name: eps
+      shape: "标量"
+      dtype: "float"
+      note: "防除零，默认 1e-6"
+  outputs:
+    - name: out
+      shape: "[..., D]"
+      dtype: "与 x 严格一致"
+      note: "tuple 第 0 项：RMSNorm(h) * weight"
+    - name: h
+      shape: "[..., D]"
+      dtype: "与 x 严格一致"
+      note: "tuple 第 1 项：新残差 h = x + residual"
+
+roofline: |
+  RMSNorm 本身计算量极小：每个元素约 4 FLOP（一次乘、一次归约加、一次 rsqrt、一次乘），
+  相比同层 MatMul 的 FLOPs 不到 1%。但在 Decode 阶段（B*S=1）每层都要做一次，
+  且它夹在 MatMul 之间，属于纯 Memory-bound + latency-bound 的算子。
+
+  访存账本（FP16，每层 D=3584）：
+    - 原生两算子写法：Add kernel（读 x、读 residual、写 h = 3 趟）
+      + RMSNorm kernel（读 h 算平方和、再读 h 归一化、读 weight、写 out ≈ 3 趟）
+      ≈ 6 趟全量 HBM 访存；
+    - 融合 kernel：读 x、读 residual、写 h、写 out = 4 趟，省掉 h 的"写后读"2 趟。
+
+  具体数字（Pretfill B*S=4096 行，D=3584，FP16，单张量 4096*3584*2 = 29.36 MB）：
+    原生 ≈ 6 * 29.36 = 176.2 MB；融合 ≈ 4 * 29.36 = 117.4 MB；
+    省 58.7 MB，H100（3.35 TB/s）上 ≈ 17.5 μs/层，32 层 ≈ 0.56 ms/次前向。
+  Decode（单 token）时每层只有 7.17 KB/张量，带宽不是瓶颈，省下的是
+  一次 kernel launch（≈3~5 μs）与一次中间张量往返，32 层累计同样可观。
+
+edge_cases:
+  - "一次 Kernel 启动同时完成 h = x + residual 写回新残差，并计算 RMSNorm(h) * weight（vLLM / SGLang 核心融合算子）"
+  - "隐藏层维度 D=3584（非 2 次幂）：BLOCK_SIZE=4096，越界 lane 必须置 0 且均值要除以真实 D"
+  - "D 为 2 次幂（如 512）时也必须严格正确（此时 BLOCK_SIZE == D）"
+  - "FP16 大数值（600 量级相加后 ~1e3）平方求均值必须在 float32 中累加，不得在 fp16 中溢出"
+  - "全 0 输入：rsqrt(0 + eps) 必须有限，输出全 0"
+  - "非连续输入张量（transpose 视图）必须支持"
+  - "返回值必须是 (out, h) 二元组，两者 shape / dtype 均与 x 一致"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "均方值错除以扩充后的 BLOCK_SIZE 而非真实特征维度 D"
+    root_cause: |
+      kernel 里 `mean_sq = tl.sum(h * h, axis=0) * inv_n_cols`，但 host 侧传进来的
+      `inv_n_cols` 是 `1.0 / BLOCK_SIZE`（next_power_of_2(D)）而不是 `1.0 / D`。
+      D 恰好是 2 的幂时 BLOCK_SIZE == D，结果完全正确；D=3584 时 BLOCK_SIZE=4096，
+      均方值被低估 3584/4096 = 0.875，rsqrt 后输出整体放大 sqrt(4096/3584) ≈ 1.069 倍。
+      不报错、不告警，仅形状非 2 次幂时静默偏大 ~7%。
+    symptom: "D=3584 等非 2 次幂维度下，输出整体系统性偏大约 6.9%"
+    detection: "Gate 3 的 prime 用例（D=3584）前向数值不匹配 → NUMERICAL_FAIL"
+  - variant: 2
+    file: buggy_2.py
+    title: "统计量在输入 dtype（fp16）中计算：平方溢出为 Inf 后 rsqrt 归零"
+    root_cause: |
+      kernel 加载 x / residual 后没有 `.to(tl.float32)`，h 与 `h * h` 都在 fp16 中计算。
+      FP16 最大有限值只有 65504，|h| > 256 时 h^2 直接上溢为 +Inf，`tl.sum` 得到 Inf，
+      `tl.rsqrt(Inf) = 0`，整行归一化输出被静默清零。FP32 输入下 fp32 就是"本来的精度"，
+      所以常规用例完全正确，只有低精度 + 大激活场景才会塌缩。
+    symptom: "FP16 大激活（h~1e3）输入下输出整片 0，而参考实现输出 O(1) 量级"
+    detection: "Gate 3 的 degenerate 用例（FP16 + 600 量级激活）前向数值不匹配 → NUMERICAL_FAIL"
+
+defense_qa:
+  - question: "在 Transformer 的每一层里，Add + RMSNorm 虽然计算量（FLOPs）连 MatMul 的 1% 都不到，为什么在推理框架中却是必做的算子融合靶点？"
+    answer: |
+      因为 Decode 阶段整体是 Memory-bound：每生成一个 token 都要把整层权重从 HBM
+      读一遍，而 Add + RMSNorm 恰好位于两次 MatMul 之间，是纯访存 + 启动延迟的算子。
+      不融合时它要两个 kernel：（a）add 写新残差 h；（b）rmsnorm 再读一遍 h 算统计量、
+      再读一遍 h 做归一化。h 的一次"写后读"完全是浪费的 HBM 往返。
+      融合后 h 只在寄存器里存在一次，同时写回残差与归一化结果；在推理引擎里
+      这个模式固定出现在每层注意力和 FFN 之前（两层各一次），32 层就是 64 次，
+      累计的 launch 延迟与 HBM 流量相当可观。vLLM 的 `fused_add_rmsnorm`、
+      SGLang 的 `fused_add_rmsnorm` 都是出于这个原因存在的。
+    calculation: |
+      Prefill B*S=4096, D=3584, FP16：单张量 = 4096*3584*2 B = 29.36 MB。
+        原生：read x + read residual + write h = 3*29.36 = 88.1 MB
+              rmsnorm: read h(平方和) + read h(归一化) + write out ≈ 3*29.36 = 88.1 MB
+              合计 176.2 MB；
+        融合：read x + read residual + write h + write out = 4*29.36 = 117.4 MB；
+        节省 58.8 MB / 层，H100 3.35 TB/s 下 ≈ 17.5 μs / 层，32 层 ≈ 0.56 ms；
+        同时少一次 kernel launch（≈3~5 μs/层）。
+      Decode B*S=1：每层流量 = 4*7.17 KB ≈ 28.7 KB（融合），带宽耗时 <0.01 μs，
+      此时相对收益主要来自省下一次 launch 延迟与中间张量，32 层 × 1 token 也能省 0.1 ms 量级。
+  - question: "如果 kernel 里用 BLOCK_SIZE=next_power_of_2(D) 去算均值，D=3584 时会错多少？为什么这个错误在工程上非常危险？"
+    answer: |
+      均值分母必须是真实元素个数 D。用 4096 做分母会把 mean_sq 系统性低估
+      3584/4096 = 0.875 倍，于是 rsqrt(mean_sq+eps) 偏大 sqrt(4096/3584) ≈ 1.069，
+      整行输出同比例放大 ~6.9%。它不会 NaN、不会越界，只是每个 token 的激活
+      都被乘上同一个 1.069 的常数因子；进入后续 MatMul 后逐层放大，
+      最终表现为 logits 整体偏移、生成质量下降 —— 典型的"能跑但悄悄变差"。
+      另外越界 lane 的 h 必须先置 0，否则它们的平方也会进入 sum。
+    calculation: |
+      D=3584, BLOCK_SIZE=4096：
+        mean_sq_correct  = S / 3584
+        mean_sq_buggy    = S / 4096 = 0.875 * mean_sq_correct
+        比值 rsqrt 后 = sqrt(4096/3584) = sqrt(1.142857) = 1.06904
+        → 输出相对误差 +6.9%；若每层都发生，32 层后放大 1.069^32 ≈ 8.6 倍。
+      越界 lane：BLOCK_SIZE - D = 512 个 lane，若未置 0，保守按 h~1 估算
+        会把 S 增加 512（相对 3584 增加 14.3%），输出缩小 ~6.7%，
+        与上面的方向相反、量级相同，两个错误叠加后更难排查。
+
+mock_fit: ["T1", "T3"]
+tags: ["triton", "rmsnorm", "residual", "fusion", "memory-bound", "mixed-precision"]

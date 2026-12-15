@@ -1,0 +1,24 @@
+id: VLM045
+slug: contrastive-pretraining
+title: 对比学习为什么适合大规模预训练？
+category: 基石模型
+section: 五、基石模型
+difficulty: Medium
+tags: [对比学习, 弱监督, 负样本, 检索]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 监督信号免费：网页图文对天然存在，只需知道「这一对是配的」，不需要人工类别标注
+  - 负样本批量生成：同一批次里其他样本就是负样本，N 规模的批次提供 N² 量级的监督信号
+  - 目标跟检索这个核心需求一致：模型学到的就是「在候选里排序」，正是零样本分类和跨模态检索要用的能力
+  - 相比之下分类式目标受限于固定类别、泛化不到新类；生成式目标信息量大但容量会花在语言流畅度上，不如对比学习聚焦语义对齐
+follow_ups:
+  - question: 为什么说对比学习的监督信号是「免费」的？
+    answer: 网页图文对天然存在，训练只需知道「这一对是配的」，不需要人工类别标注；负样本也不需要额外采集，同一批次里其他样本自动充当负样本，所以监督几乎零边际成本。
+  - question: 一个 N 规模的批次为什么能提供 N² 量级的监督信号？
+    answer: 批次里有 N 个图像向量和 N 个文本向量，两两计算相似度得到 N×N 矩阵；对角线是正样本，其余 N²-N 个组合都作为负样本参与约束，因此一个批次就提供了 N² 量级的监督。
+related_items: [T1-07]

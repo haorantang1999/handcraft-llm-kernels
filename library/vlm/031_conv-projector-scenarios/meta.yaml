@@ -1,0 +1,24 @@
+id: VLM031
+slug: conv-projector-scenarios
+title: 卷积式映射器适合什么场景？
+category: 映射器与对齐
+section: 三、映射器
+difficulty: Medium
+tags: [卷积映射器, 视频, 音频频谱, 空间邻接]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 适合模态内部有强空间或时间邻接关系的输入：视频、音频频谱，以及需要保留二维结构的场景
+  - 原因是卷积自带局部性和平移不变性先验：视频里相邻帧、相邻区域高度相关，用卷积在时空维同时下采样，能在压缩 token 的同时显式保留邻接结构，比让注意力从零学关系更省数据
+  - 单张自然图像一般不选它：感受野受限又缺全局建模能力，更适合 MLP 或查询式
+  - 卷积式的压缩率是硬编码的（由 stride 决定），不像查询式能自由设定输出长度
+follow_ups:
+  - question: 为什么视频比单张自然图像更适合卷积式映射器？
+    answer: 视频相邻帧、相邻区域高度相关，卷积的局部性先验正好匹配这种时空邻接；在时间和空间维同时下采样，既压缩 token 又显式保留邻接结构，比让注意力从零学关系更省数据；单图则更缺全局建模。
+  - question: 卷积式映射器的压缩率有什么工程限制？
+    answer: 它的压缩率由 stride 硬编码决定，不能像查询式那样自由设定输出长度；同时卷积感受野受限、缺全局建模能力，单张自然图像一般不选它，更适合视频、音频频谱等强邻接输入。
+related_items: [T1-05, T1-06]

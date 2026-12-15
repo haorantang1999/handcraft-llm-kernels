@@ -1,0 +1,23 @@
+id: VLM053
+slug: blip2-freeze-both-ends
+title: BLIP-2 为什么要冻结两头？
+category: 基石模型
+section: 五、基石模型
+difficulty: Medium
+tags: [BLIP-2, Q-Former, 冻结, 可插拔, 信息瓶颈]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 动机是用最少的可训练参数量把两个已经很强的冻结模型接起来：可训的只有 Q-Former 约一亿参数，相比联合训练百亿级模型成本低两个数量级，且不会破坏图像编码器的视觉能力和 LLM 的语言能力
+  - 第二个好处是 LLM 可插拔：Q-Former 只用图文对训练，输出的 32 个 query token 本质是一段视觉前缀，可以接到任何同维度的 LLM 上
+  - 代价：32 个 token 容量有限，面对密集文本或细粒度推理力不从心；两段式训练让视觉信息必须先完整压缩进 Q-Former 再交给 LLM，中间的信息瓶颈绕不过去
+follow_ups:
+  - question: BLIP-2 冻结两头带来的最大工程好处是什么？
+    answer: 可训参数只有约一亿的 Q-Former，比联合训练百亿级模型成本低两个数量级；同时不破坏图像编码器的视觉能力和 LLM 的语言能力，Q-Former 只用图文对训练，输出可插拔到任意同维度 LLM。
+  - question: BLIP-2 的信息瓶颈具体卡在哪一步？
+    answer: 卡在 Q-Former：视觉信息必须先完整压缩进 32 个 query token，再作为视觉前缀交给冻结 LLM；LLM 无论多强，也只能基于这段已压缩的表示推理，密集文本或细粒度推理所需细节可能已丢失。
+related_items: [T1-06, T2-02]

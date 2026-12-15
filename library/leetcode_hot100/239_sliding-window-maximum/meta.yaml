@@ -1,0 +1,39 @@
+id: LC239
+number: 239
+slug: sliding-window-maximum
+title: 滑动窗口最大值
+difficulty: Hard
+topics:
+- 单调队列
+pattern: 滑动窗口
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/sliding-window-maximum/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#239
+freq:
+  rank: 42
+  value: 153
+  companies:
+  - 字节跳动
+  - 腾讯
+  - 美团
+  - 快手
+  - 虾皮
+  - 微软
+  - 阿里巴巴
+  - 猿辅导
+core:
+  kind: function
+  className: Solution
+  method: maxSlidingWindow
+  params:
+  - name: nums
+    type: int[]
+  - name: k
+    type: int
+  returns: int[]
+  mutates: -1
+compare: exact
+summary: 单调队列：维护一个下标单调递减的双端队列（存下标），队首即窗口最大值，过期下标出队。时间 O(n)（每个下标进出队列各一次） / 空间 O(k)。

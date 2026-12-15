@@ -1,0 +1,150 @@
+id: T0-01
+track: T0
+slug: lru_kv_block_evictor
+title: O(1) LRU Cache (模拟 Prefix KV Cache 块驱逐器)
+difficulty: Medium
+time_limit_min: 20
+requires_grad: false
+requires_cuda: false
+
+signature: "class LRUKVCache: __init__(self, capacity: int); get(self, block_hash: int) -> int; put(self, block_hash: int, physical_block_id: int) -> Optional[int]"
+
+banned_calls:
+  - OrderedDict
+  - functools.lru_cache
+
+core_formula: |
+  数据结构：哈希表 table: block_hash -> Node（双向链表节点）+ 一条按访问时间排序的双向链表
+  链表中 head = MRU（最近访问），tail 前驱 = LRU（最久未访问）。
+
+  get(h):
+    命中  node = table[h]；把 node 从原位置摘下并插入 head；返回 node.physical_block_id
+    未命中 返回哨兵 -1
+
+  put(h, p):
+    已存在  node = table[h]；node.physical_block_id = p；把 node 移到 head；返回 None
+    不存在且 len(table) == capacity：
+        victim = tail.prev（LRU 块）
+        摘下 victim，del table[victim.block_hash]
+        新建 Node(h, p) 插入 head，返回 victim.physical_block_id
+    不存在且未满：
+        新建 Node(h, p) 插入 head，返回 None
+
+  复杂度账本：get / put 均为 O(1)（dict 均摊 O(1) + 固定 4~6 次指针改写）；
+  空间 = capacity 个 Node（每个含 2 个指针 + 2 个整数字段）+ 哈希表桶。
+
+io_contract:
+  inputs:
+    - name: capacity
+      shape: "标量 int，capacity >= 1"
+      dtype: "int"
+      note: "capacity <= 0 时 __init__ 必须抛 ValueError（容量为 0 无法容纳任何块）"
+    - name: ops
+      shape: "按时间顺序的 get / put 操作序列（本题是纯 Python 数据结构，无张量）"
+      dtype: "int / (int, int)"
+      note: "判题时会把整条操作序列回放，并逐条比对 get / put 的返回值"
+  outputs:
+    - name: get 返回值
+      shape: "标量 int"
+      dtype: "int"
+      note: "命中返回 physical_block_id；未命中返回 -1"
+    - name: put 返回值
+      shape: "Optional[int]"
+      dtype: "int 或 None"
+      note: "发生 LRU 驱逐时返回被驱逐块的 physical_block_id，否则返回 None"
+
+roofline: |
+  本题是纯 Python 指针数据结构，不走 GPU，因此没有 FLOPs/Bandwidth Roofline，
+  真正的"性能账本"是单次操作的常数时间与对象内存：
+  - 单次 get / put 的 Python 字节码开销 ≈ 200~600ns（dict 查找 + 4~6 次属性改写）；
+  - 若用 list 从头扫描查找 key，capacity = 1e5 时单次操作要 10^5 次比较，
+    延迟从亚微秒级退化到毫秒级，在 Decode 每步都要查 prefix cache 的推理引擎里不可接受。
+  - 内存：每个 Node 在 CPython 下约 72~120B（含 __dict__ 时更大），
+    以 vLLM 风格 16 tokens/block、7B/32 层/H_kv=4/d_head=128/FP16 计算，
+    单块 KV = 2 × 32 × 4 × 128 × 16 × 2B = 1,048,576B = 1MB，
+    1 万个块的 KV 显存 = 10GB，而管理用的 LRU 节点开销只有 ~1MB，占比 0.01%。
+  结论：驱逐器本身是 CPU 侧 O(1) 控制面，不能成为 GPU 数据面的串行瓶颈。
+
+edge_cases:
+  - "capacity=1 连续覆写"
+  - "重复 put 相同 key 更新值并移至队头"
+  - "get 命中后刷新最近访问顺序并返回被驱逐的旧 physical_block_id"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "更新已存在 key 时忘记将其移动到双向链表头部"
+    root_cause: |
+      put() 中走"key 已存在"分支时，代码只执行了 node.physical_block_id = physical_block_id
+      就直接 return None，漏掉了 move_to_head(node)。这个缺陷在"只更新、不驱逐"的序列里
+      完全不可见（返回值、get 结果都对），但热点块仍停在链表旧位置：下一次插入新 key
+      触发容量满驱逐时，victim = tail.prev 取到的是这个本应被保活的块，
+      于是驱逐了错的 physical_block_id，并把它从哈希表里删掉。
+    symptom: "重复 put 同 key 后，后续 put 驱逐了错误的块并返回错误的 physical_block_id；热点块被静默丢弃"
+    detection: "Gate 3 数值比对：degenerate_update_existing 用例（capacity=2，put(7,70)→put(8,80)→put(7,71)→put(9,90)）中 put_results 期望 [None,None,None,80]，实际 [None,None,None,71] → NUMERICAL_FAIL"
+  - variant: 2
+    file: buggy_2.py
+    title: "删除链表尾部节点时忘记同步删除哈希表中的旧 key"
+    root_cause: |
+      容量满时 put() 正确摘下 tail.prev 这个 victim 节点并返回它的 physical_block_id，
+      但漏写了 del self._map[victim.block_hash]。链表上节点已经消失，哈希表里却残留
+      "已驱逐 key -> 已摘链 Node" 的悬垂条目：此后 get(该 key) 会命中残留节点并把它
+      重新插回链表头（返回早已失效的 physical_block_id），容量统计 len(map) 也随每次
+      驱逐 +1 而永久泄漏。常规"只写不回头查已驱逐 key"的序列里完全无异常。
+    symptom: "被驱逐的 key 仍能被 get 命中并返回旧 physical_block_id（本应为 -1），且内部容量计数只增不减"
+    detection: "Gate 3 数值比对：noncontiguous_interleaved 用例（capacity=3，put 1/2/3 → put 4 驱逐 2 → get(2)）中 get_results 期望 -1，实际返回 101 → NUMERICAL_FAIL"
+
+defense_qa:
+  - question: "在 vLLM 的 PagedAttention Prefix Caching 中，如果某个 KV Block 引用计数 ref_count 大于 0，LRU 驱逐器应该如何改造？"
+    answer: |
+      正在被请求引用的 KV Block 不能被回收，否则会把其他请求正在读的物理块重写掉。
+      工业实现（vLLM 的 BlockPool / prefix cache）把"可驱逐候选集"与"全部缓存块"分开：
+      1. 仅当 ref_count == 0 的块才进入 LRU 空闲队列（free queue），被请求命中的块会
+         从 free queue 摘下并按 ref_count 加一"租借"给请求；
+      2. 请求结束（free）时 ref_count 减一，减到 0 才重新按 LRU 顺序放回队尾；
+      3. 驱逐器只能在 free queue 上做 tail 驱逐，从不会触碰 ref_count > 0 的块；
+      4. 如果 free queue 为空且需要新块，只能向显存池申请新块或抢占（preemption，
+         把某些序列换出到 CPU），绝不允许绕过 ref_count 直接驱逐。
+      即把"引用计数保护"作为 LRU 的第一道门：ref_count > 0 → 不可驱逐。
+    calculation: |
+      以 7B 模型（32 层、H_kv=4、d_head=128、FP16）为例，block_size = 16 tokens：
+      单块 KV = 2(K,V) × 32 层 × 4 头 × 128 × 16 tokens × 2B = 1,048,576B = 1MB。
+      若 8 个并发请求各持有 20 个块，则被引用（ref_count > 0）的块 = 160 块 = 160MB；
+      在 24GB 显存卡上 KV 池假设 12GB = 12288 块，可驱逐空闲块 = 12288 - 160 = 12128 块。
+      只要驱逐都是从 ref_count == 0 的集合里取，就不会出现"正在被读的块被重写"的并发错误。
+
+  - question: "为什么 O(1) LRU 必须同时维护哈希表和双向链表？为什么不能直接用 collections.OrderedDict 或 list？"
+    answer: |
+      哈希表提供 O(1) 的 key → Node 定位，双向链表提供 O(1) 的"摘除任意节点 + 插入表头"
+      能力，两者缺一不可：
+      - 只有 list：查找/删除都要线性扫描，O(n)；
+      - 只有哈希表：无法在 O(1) 内找到"最久未访问"的块（LRU 需要有序信息）；
+      - OrderedDict 内部恰好就是"哈希表 + 双向链表"，本题禁用它是为了考察你是否理解
+        双层结构在任意位置 O(1) 摘除（单向链表摘任意节点仍需前驱，因此必须双向）。
+      实现时用两个哨兵节点 head/tail 消除大量边界判断（空表、单节点、首尾插入）。
+    calculation: |
+      设缓存容量 capacity = 100,000 个块，Decode 每步都要访问 prefix cache。
+      用 list 线性扫描：最坏 10^5 次比较，单次 ~0.5ms，按 50 tokens/s 生成
+      也就是 50 步/秒 × 0.5ms = 25ms/s 的纯浪费；换成 dict + 双向链表：
+      固定 4~6 次指针改写，单次 ~0.3us，每步开销可忽略（<0.002% CPU）。
+      内存：10 万个 Node × ~100B ≈ 10MB，仅相当于 10 个 1MB 的 KV Block。
+
+  - question: "如果同一个 block_hash 对应的内容前缀相同但物理块不同（比如两个请求都命中了同一个前缀），put 时应该返回什么？驱逐时如何保证没有请求还在用它？"
+    answer: |
+      前缀缓存里 block_hash 是"前缀内容 + 前一个块 hash"的链式哈希（block 只能整块复用），
+      两个请求命中同一前缀时应共享同一个物理块，而不是各自 put 一份：
+      - 命中路径：cache.get(hash) 返回已有 physical_block_id，然后该请求对这块加引用
+        （ref_count += 1），不复制、不重新 put；
+      - 若实现成"命中后仍 put 覆盖"，语义上等价于把同一个 hash 映射到新物理块，
+        旧块若仍被别的请求引用就会被踩踏；
+      - 驱逐器只从 ref_count == 0 的块中按 LRU 选 victim；被驱逐块要从哈希表、双向链表、
+        物理块池三处同时摘除（本题 buggy_2 正是漏了哈希表这一处）。
+      在本题单线程模型里等价于：put 已存在 key 只更新映射并刷新 LRU，永远不产生第二次驱逐。
+    calculation: |
+      block_hash 链式构造：h_i = hash(h_{i-1} 的 128bit 摘要 || tokens[16i:16i+16] 的 32B)，
+      每个块保存 16 个 token 的内容指纹（约 32B），10 万个块的指纹开销 = 3.2MB。
+      共享命中时省下的是整块 KV：1MB/块；若 8 路并发共享 20 个前缀块，
+      相比每个请求各存一份（8 × 20 × 1MB = 160MB），共享后只需 20MB，节省 140MB。
+
+mock_fit: ["T0", "T1"]
+tags: ["data-structure", "lru", "kv-cache", "paged-attention", "prefix-caching"]

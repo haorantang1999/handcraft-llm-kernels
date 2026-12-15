@@ -1,0 +1,23 @@
+id: VLM014
+slug: vit-working-principle
+title: ViT 是怎么工作的？
+category: 视觉编码器
+section: 二、编码器
+difficulty: Medium
+tags: [ViT, Patch, 位置编码, 归纳偏置]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 流程四步：切 patch → 拉平线性投影成 patch embedding → 加位置编码 → 前面拼可学习 [CLS]，整体进标准 Transformer，取 [CLS] 输出分类
+  - 取舍：放弃 CNN 的局部性与平移不变性，用全局注意力统一建模任意 patch 关系，但必须靠海量数据把归纳偏置学回来
+  - 小数据上打不过 ResNet，到 JFT-300M 量级才反超；因此多模态视觉编码器基本都用大规模预训练权重初始化，不能从零训
+follow_ups:
+  - question: ViT 为什么在小数据集上打不过 ResNet？
+    answer: ViT 放弃了卷积的局部性和平移不变性这两个归纳偏置，必须靠海量数据把偏置学回来；小数据下缺少足够监督，全局注意力更容易过拟合，而 ResNet 的架构先验在数据不足时更占便宜。
+  - question: 这条结论对做多模态工程意味着什么？
+    answer: 视觉编码器基本都要用大规模预训练权重初始化，不能从零训；这也是主流多模态模型直接选 CLIP 系视觉塔的原因——它的预训练规模大、语义对齐好，接 LLM 更省数据与算力。
+related_items: [T1-05, T1-03]

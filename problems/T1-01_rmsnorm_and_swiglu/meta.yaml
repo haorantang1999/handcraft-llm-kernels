@@ -1,0 +1,103 @@
+id: T1-01
+track: T1
+slug: rmsnorm_and_swiglu
+title: 混合精度安全版 RMSNorm 与 SwiGLU 前馈网络
+difficulty: Easy
+time_limit_min: 20
+requires_grad: true
+requires_cuda: false
+
+signature: "class RMSNormSwiGLUBlock(nn.Module): __init__(self, hidden_size: int, intermediate_size: int | None = None, eps: float = 1e-6); forward(self, x: torch.Tensor) -> torch.Tensor"
+
+banned_calls:
+  - F.rms_norm
+  - nn.RMSNorm
+  - F.silu
+  - F.layer_norm
+  - nn.LayerNorm
+  - F.gelu
+
+core_formula: |
+  RMSNorm(x) = x / sqrt( mean(x^2, dim=-1, keepdim=True) + eps ) ⊙ γ
+  SwiGLU(a)  = W_down( SiLU(W_gate · a) ⊙ (W_up · a) ),  SiLU(x) = x * sigmoid(x)
+  Block(x)   = W_down( SiLU(W_gate · RMSNorm(x)) ⊙ (W_up · RMSNorm(x)) )
+  其中 hidden_size = d, intermediate_size = h ≈ (8/3)·d 并对齐到 128 的倍数（本题取 96）。
+
+io_contract:
+  inputs:
+    - name: x
+      shape: "[B, S, D]  (D = hidden_size)"
+      dtype: "float32 / float16 / bfloat16"
+      note: "必须支持非连续（transpose 后）张量；D 轴是归一化轴"
+  outputs:
+    - name: y
+      shape: "[B, S, D]，与输入 dtype 严格一致"
+      dtype: "与 x.dtype 一致（混合精度输入不得返回 float32）"
+
+roofline: |
+  Decode 阶段 B·S=1：整个 block 的 FLOPs ≈ 2·(3·D·h)（gate/up/down 三个矩阵乘），
+  访存量 ≈ 参数字节数 (3·D·h·bytes)。算术强度 ≈ 2 FLOP/byte，远低于 RTX 4090 的
+  ~80 FLOP/byte 拐点，因此是纯 Memory-bound：性能上限 = 参数字节 / HBM 带宽。
+  以 D=4096, h=11008, FP16 为例：参数量 ≈ 3·4096·11008 ≈ 135M, 权重 270MB，
+  在 3.35TB/s 的 H100 上理论下限 ≈ 0.08ms；而 Prefill 阶段 S=4096 时变为 Compute-bound。
+  RMSNorm 部分只占 <1% FLOPs，但每层都要做，必须避免 fp16 平方溢出导致的返工。
+
+edge_cases:
+  - "BF16/FP16 大数值输入（如 1e3）：x.pow(2).mean(-1) 必须先在 float32 中累加，否则 fp16 平方溢出为 Inf"
+  - "非连续输入张量（transpose 得到的非 contiguous view）必须能正确处理，不得依赖 .view()"
+  - "手写 silu(x) = x * torch.sigmoid(x)，禁止使用 F.silu 等高层融合 API"
+  - "输出 dtype 必须还原为输入 dtype，不得把中间 float32 结果直接返回"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "FP16 平方溢出：未把归一化统计量提升到 float32"
+    root_cause: |
+      forward 中直接用输入 dtype 计算 x.pow(2).mean(-1, keepdim=True)。
+      当输入为 float16 且 |x| ≥ 256 时，x^2 ≥ 65504 直接溢出为 +Inf，
+      随后 rsqrt(Inf + eps) = 0，整条归一化分支被静默清零。
+      代码不会抛任何异常，FP32 常规输入下结果完全正确，只有在低精度大激活时才塌缩。
+    symptom: "低精度大数值输入下输出趋近于 0（与参考实现相差一个 SwiGLU 分支量级）"
+    detection: "Gate 2 的 degenerate 用例（float16 + 1e3 量级激活）前向数值不匹配 → NUMERICAL_FAIL"
+  - variant: 2
+    file: buggy_2.py
+    title: "混合精度落点错误：float32 中间结果未还原回输入 dtype"
+    root_cause: |
+      RMSNorm 在 float32 中计算完成后，忘记把归一化结果 cast 回输入 dtype 再喂给
+      SiLU / 矩阵乘，或最终把 float32 输出直接返回。数值本身可能正确，但 dtype 契约
+      被破坏：真实推理框架里这会触发 dtype mismatch 或让激活常驻 fp32 使显存翻倍。
+    symptom: "float16/bfloat16 输入时返回 float32 张量，dtype 契约失败"
+    detection: "Gate 2 的输出 dtype 严格比对（degenerate 低精度用例）→ SHAPE_ERROR"
+
+defense_qa:
+  - question: "为什么 LLaMA / Qwen 系列把传统 FFN 的隐藏层维度从 4d 调整为约 8/3 d（并对齐到 128/256 的倍数）？参数量与算力如何配平？"
+    answer: |
+      SwiGLU 有三组投影 (gate / up / down)，传统 GELU-FFN 只有两组 (up / down)。
+      若仍取 h = 4d，参数量会变成 3·d·4d = 12d²，比原来的 2·d·4d = 8d² 多 50%。
+      为了保持参数量与 MLP FLOPs 基本不变，需要 3·d·h ≈ 8·d²，即 h ≈ (8/3)·d。
+      同时 GPU 的 tensor core / 向量化访存要求维度对齐到 128 或 256 的倍数，
+      因此 LLaMA-2 7B 的 d=4096 → h=11008（≈2.6875d），Qwen 系列多取 h=11008 或 14336。
+    calculation: |
+      d=4096, 原 GELU-FFN: 2·d·4d = 2·4096·16384 ≈ 134.2M 参数；
+      SwiGLU 取 h=11008: 3·4096·11008 ≈ 135.3M 参数，几乎持平（差 <1%）。
+      每 token 前向 FLOPs 同为 ≈ 2×参数量 ≈ 271 MFLOPs（乘加各算 2 FLOP）。
+
+  - question: "为什么 RMSNorm 要去掉 LayerNorm 中的均值中心化（mean subtraction）？省下了什么？对训练稳定性有影响吗？"
+    answer: |
+      LayerNorm 做 (x − μ)/σ，需要先做一次全通道均值归约，再做一次方差归约：
+      两次 reduce + 两次 elementwise pass。RMSNorm 只做一次平方均值归约，
+      直接除以 RMS(x) 而不减均值，少了一次全通道 reduction 和一次广播减法。
+      在 FP16/BF16 加速器上这让 kernel 更短、寄存器压力更低，实测可省 10~30% 的 norm 延迟。
+      因为 Transformer 的激活分布近似零均值，且注意力/FFN 的线性层自带 bias 可以吸收
+      平移自由度，所以去掉中心化几乎不影响收敛。
+
+  - question: "混合精度训练中，RMSNorm 的平方和在 FP16、BF16 下分别会怎样？工程上标准的做法是什么？"
+    answer: |
+      FP16 的指数范围只有 ~[−65504, 65504]，|x| > 256 时 x² 就溢出为 Inf；BF16 的指数
+      范围与 FP32 相同（8 bit 指数），不会因为平方溢出，但 BF16 只有 7 bit 尾数，
+      直接累加会损失精度。工业标准做法：无论输入是 FP16 还是 BF16，先把 x 转成
+      float32 计算 mean(x²) 与 rsqrt，再 cast 回原 dtype 参与后续 matmul；
+      这样既不会溢出，也不会拖慢 tensor core 的矩阵乘。
+
+mock_fit: ["T1", "T2"]
+tags: ["normalization", "activation", "mixed-precision", "memory-bound"]

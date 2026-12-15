@@ -1,0 +1,24 @@
+id: VLM009
+slug: pretrain-vs-finetune-tradeoff
+title: 预训练和微调怎么分工？
+category: 基础概念
+section: 一、多模态的基本盘
+difficulty: Medium
+tags: [预训练, 微调, 语言能力退化, 数据配比]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 预训练买通用性：数据量大、覆盖广，但算力成本最高，且容易冲坏语言能力
+  - 微调买任务能力：几十到几百 GPU 小时就够，但容易过拟合到任务模板、通用性下降
+  - 常见配方：冻住 LLM 只训映射器做对齐，再用小学习率解冻部分层，并在混合数据里保留一定比例纯文本语料
+  - 保留纯文本语料是防止语言能力退化最有效的一招
+follow_ups:
+  - question: 为什么视觉梯度占主导时，文本困惑度会上升？
+    answer: 联合训练中若视觉目标的梯度压过语言目标，LLM 权重会偏向视觉映射而偏离原本的语言建模能力，表现为文本困惑度上升；实践上用先冻结、小学习率、混入纯文本语料来缓解。
+  - question: 微调为什么反而可能让通用性下降？
+    answer: 微调数据通常是特定任务模板和少量高质量样本，训练便宜但分布窄；模型容易记住模板与表面模式，换任务或换说法就退化，所以需要控制微调规模并在混合数据中保留通用能力。
+related_items: [T2-01, T2-02]

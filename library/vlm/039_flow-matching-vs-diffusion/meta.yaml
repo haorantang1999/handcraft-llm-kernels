@@ -1,0 +1,24 @@
+id: VLM039
+slug: flow-matching-vs-diffusion
+title: 流匹配比扩散好在哪？
+category: 生成与扩散
+section: 四、生成器
+difficulty: Hard
+tags: [流匹配, 速度场, 采样步数, SD3, FLUX]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 扩散学的是「从噪声逐步去噪」的随机路径，轨迹弯曲，必须走很多小步
+  - 流匹配直接学从噪声分布到数据分布的速度场，把两者连成一条近似直线的路径；直线意味着可用更少步数走完，甚至一步到位
+  - 工程收益：训练目标形式简单、不需要精心设计噪声调度、推理步数与质量的关系更友好；SD3、FLUX 等新一代模型转向流匹配就是这个原因
+  - 代价：理论上对分布形状的假设更强，训练不稳定时需要额外技巧兜底
+follow_ups:
+  - question: 为什么「近似直线的路径」能减少采样步数？
+    answer: 扩散的去噪轨迹弯曲，必须用很多小步逼近；流匹配直接学从噪声到数据的速度场，把两者连成近似直线，沿着直线走更少的步就能到达数据端，甚至一步到位，因此推理步数与质量的关系更友好。
+  - question: 流匹配相对扩散有什么代价？
+    answer: 理论上它对分布形状的假设更强，训练不稳定时需要额外技巧兜底；流匹配并非无条件优于扩散，实际选型要结合数据、训练稳定性与工程实现成本来评估。
+related_items: [T2-05]

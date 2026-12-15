@@ -1,0 +1,24 @@
+id: VLM003
+slug: multimodal-model-shortcomings
+title: 多模态模型的短板在哪？
+category: 基础概念
+section: 一、多模态的基本盘
+difficulty: Medium
+tags: [细粒度, 计数, 空间关系, 信息压缩]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 细粒度空间关系弱：问「左边的猫还是右边的猫」CLIP 系基本靠猜，对比学习只对齐全局语义、不约束位置
+  - 计数与密集小目标弱：视觉 token 一池化，小物体信息被平均掉
+  - 纯视觉逻辑弱：从两张图的细微差异推结论时，模型容易退化成先描述再瞎推
+  - 三类短板的共同根因：视觉信息进入 LLM 之前被有损压缩了
+follow_ups:
+  - question: 为什么计数和密集小目标特别容易出错？
+    answer: 高分辨率图像进入 ViT 后要经过 token 池化/压缩才能送进 LLM，小物体只占很少 token，池化时其信息被邻域平均掉；同时对比学习不监督词与区域的对应，模型缺少细粒度位置和数量证据。
+  - question: 工程上缓解这些短板，优先从哪几处下手？
+    answer: 核心是减少视觉信息进入 LLM 前的有损压缩：提高有效分辨率、动态分块或原生动态分辨率、内容自适应地少压文档与小目标图，并配合 token 级视觉监督；但固定压缩率无法同时满足简单图与文档图，需要按信息密度分配 token。
+related_items: [T1-05, T1-03]

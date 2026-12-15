@@ -1,0 +1,194 @@
+# 通用答疑 · 学习中心 / 判题机制 / 学习方法 / 面试策略
+# 说明：本文件由本项目根据仓库真实行为撰写（README.md / SPEC.md / docs/ 与 engine/ 实现），
+# 不是上游仓库内容。学习中心「答疑中心」会把它与 VLM 题库、手撕题防伪追问、Hot 100 题解追问一起聚合；
+# 「本地知识库检索」为 BM25 检索（非 LLM 生成），「我的提问/笔记」保存在 data/progress.db 的 qa_notes 表。
+- id: QA-GEN-001
+  category: 使用指南
+  question: "学习中心怎么用？先看题解还是先自己写？"
+  answer: |
+    从主白板顶栏点「📚 学习中心」进入 `/learn`。左侧按「全部 / 手撕算子（24）/ LeetCode Hot 100（100）/ VLM 面试题（83）/ 专题讲义（4 篇导入讲义 + 1 篇 14 天学习路线）」分类浏览，支持标题/标签/摘要搜索，以及难度、专题等筛选。点进条目可看到题面 + 题解/讲义 + 参考代码/答案 + 关联题：VLM 题可先「遮住答案」自测再展开，Hot 100 可在内置编辑器写候选代码并「提交练习」，手撕题可跳回白板或静默排错；所有条目都能收藏、标记已学习，查看浏览计数。
+
+    建议永远「先自己写/先自己讲，再看答案」：手撕题先在白板或排错模式做，卡住再看讲义或放弃查看参考；Hot 100 先独立写 15~20 分钟，再对照题解精讲；VLM 题先遮住答案，用 30~60 秒口述主线，再对照答题要点与追问自测；专题讲义当工具书按需回查，不要从第一页硬啃。若不知道从哪开始，先看专题讲义 DOC005《14 天学习路线》，它把 24 道手撕题、Hot 100、VLM 题与讲义排成了逐日计划。学习中心是「阅读 + 自测 + 检索」的入口，不会改变白板/排错/模拟考的判题流程与 verdict。
+  tags: [学习中心, 使用指南, 学习方法]
+  related: []
+
+- id: QA-GEN-002
+  category: 学习方法
+  question: "24 道手撕题按什么顺序刷比较合理？"
+  answer: |
+    按 Track 由工程基础到模型核心，再到底层加速：T0 工程数据结构 → T1 VLM/Transformer → T2 后训练与采样 → T3 量化与加速 → T4 Triton（需要 CUDA，无 GPU 会优雅跳过）。
+
+    一个可执行的顺序：T0-04 左填充组批（Easy 热身）→ T0-01 LRU → T0-02 最小堆 Top-K → T0-03 BPE；T1-01 RMSNorm+SwiGLU → T1-02 RoPE → T1-03 Causal GQA → T1-04 KV Cache → T1-05 ViT Patch+Patch Shuffle → T1-06 Gated Cross-Attn → T1-07 CLIP InfoNCE；T2-01 SFT CE → T2-02 LoRA → T2-03 DPO → T2-04 GRPO → T2-05 Top-K/Top-P 采样；T3-01 Online Softmax → T3-02 W8A8 量化 → T3-03 W4A16 位打包 → T3-04 投机采样；T4 的 4 道 Triton 题等有 CUDA 环境后再做。
+
+    每题按「白板手撕 → 通关后看防伪追问 → 静默排错两个变体 → 诚实自评熟练度」闭环；先读 `problems/<id>_<slug>/lecture.md` 再上手也可以，但白板阶段务必离开讲义独立写。每天 2~3 题，配合 SM-2 复习即可。
+  tags: [24题, 学习顺序, 学习路线]
+  related: [T0-04, T1-01]
+
+- id: QA-GEN-003
+  category: 判题机制
+  question: "四重门禁分别查什么？看到 verdict 该怎么读？"
+  answer: |
+    每次提交都会在独立 Python 子进程中执行，带硬超时（CPU 题 15s / Triton 题 40s + 启动预算），用户代码不在 Web/CLI 主进程里 import，逐层过四道门禁：
+
+    Gate 1 · AST 静态反作弊：解析 `ast`，拦截题目 `banned_calls`（如手写 GQA 禁 `F.scaled_dot_product_attention`，手写 Top-K 禁 `heapq`/`torch.topk`），支持 import 别名与全限定名展开，命中返回 `FORBIDDEN_API`。
+    Gate 2 · 形状与极端边界：≥4 组确定性用例——常规对齐 shape、质数/非 2 次幂、极端退化（S=1、全 0、±1e3）、非连续 `.transpose` 张量；严格比对输出结构、shape、dtype，失败返回 `SHAPE_ERROR` 或 `RUNTIME_ERROR`。
+    Gate 3 · 数值与反向梯度：前向比对 `max_abs_diff`/`max_rel_diff`（fp32/fp16/bf16 容差）；`requires_grad` 题强制 `loss=(out*grad_out).sum().backward()` 并逐张量比对输入与参数梯度，失败返回 `NUMERICAL_FAIL` 或 `GRAD_FAIL`。
+    Gate 4 · 性能与显存账本：全部正确性通过后测中位耗时（GPU 统计 `torch.cuda` 峰值显存，CPU 用 `tracemalloc`），输出 impl vs ref 与 speedup；**只报告，不影响 verdict**。
+
+    另有 `PASSED`、`TIMEOUT`（硬超时）、`SKIPPED_CUDA`（无 CUDA 时 Track 4 优雅跳过）、`ASSET_ERROR` 等状态。读 verdict 时先看是哪一关失败，再针对性回看 lecture 的对应章节。
+  tags: [四重门禁, 判题机制, verdict]
+  related: []
+
+- id: QA-GEN-004
+  category: 学习方法
+  question: "静默 Bug 排错模式怎么刷才有效？"
+  answer: |
+    静默排错（模式 B）限时 15 分钟，加载 `buggy_1.py` 或 `buggy_2.py`：变体保证能正常 import、常规输入能跑完前向，**没有语法错误**，只在特定边界/掩码/混合精度/梯度/量化位运算/KV Cache 场景下静默出错；根因说明会被剥离，只能靠行为测试定位。
+
+    有效的刷法：不要靠通读代码猜，而是先构造最小反例——在测试套件里跑一遍，或用 `S=1`、奇数长度、全 0、非连续输入、正负值混合等最小输入对比现象；再按高频根因清单逐项排查：causal mask 方向与填充值、广播轴、dtype 还原、RoPE position offset、in-place 破坏计算图、量化 round/clamp 与位运算优先级、softmax 统计量精度。定位后自己写最小修复，重新判题直到 `PASSED`，最后对照 meta 的 `silent_bugs` 与 `lecture.md` 的「静默 Bug 复盘」确认根因描述一致。
+
+    目标不是「修好这一份」，而是形成「看到现象 → 缩小输入 → 锁定根因」的条件反射；T0–T3 的 40 个 buggy 变体必须 100% 被行为性拦截，Track 4 在无 CUDA 时按静态校验处理。
+  tags: [静默排错, 调试, Bug定位]
+  related: [T1-03, T1-02]
+
+- id: QA-GEN-005
+  category: 学习方法
+  question: "SM-2 复习怎么运作？通关后的「生疏 / 一般 / 熟练」该怎么选？"
+  answer: |
+    SM-2 只覆盖 24 道手撕题（`mastery` 表），与 VLM、Hot 100、专题讲义的「已学习/收藏」轻量进度是两套机制。
+
+    白板或排错通关、过关后弹出防伪追问卡，完成后选熟练度：生疏 = quality 2、一般 = 4、熟练 = 5。数据库保存 `efactor / interval_days / repetitions / next_review_at`：EF 初始 2.5，更新公式为 `EF' = EF + (0.1 - (5-q)(0.08 + (5-q)·0.02))`，下限 1.3；quality < 3 时重置为间隔 1 天、repetitions=0；否则间隔按 1 天 → 6 天 → `round(interval × EF)` 递增，并把 `next_review_at` 设为当前时间加该间隔。Web 左侧的 🔁 是「今日待复习」标记，CLI 可用 `hclk stats` 查看统计与复习计划。
+
+    自评要诚实：能独立手写并答出防伪追问才算「熟练」；能写但常卡壳或追问答不全选「一般」；需要看参考或重写多次选「生疏」。把题刷成「熟练」会拉长复习间隔，虚报只会让遗忘在面试前集中爆发；生疏也不必焦虑，1 天后就会重新出现。
+  tags: [SM-2, 间隔复习, 熟练度]
+  related: []
+
+- id: QA-GEN-006
+  category: 判题机制
+  question: "没有 NVIDIA GPU，Track 4 怎么办？为什么我的机器有 GPU 却显示 CPU 回退？"
+  answer: |
+    判题引擎会探测**当前 Python 解释器的 torch 是否带 CUDA**以及 triton 是否可用。没有 CUDA 时：T0–T3 全量开启，自动回退到 CPU 的 fp32/bf16 执行；Track 4 四道 Triton 题标记为「需要 CUDA 环境」并返回 `SKIPPED_CUDA`，**优雅跳过、不报错、不计失败**，Gate 4 改用 `tracemalloc` 峰值 + 中位耗时。有 CUDA 时 Track 4 会真机执行，并用 `torch.cuda.Event` 与 `max_memory_allocated` 统计性能/显存。
+
+    学习上，无 GPU 不代表要跳过 Track 4：仍要读 `lecture.md`、理解 Triton 的 mask、block 程序与逐行 GPU 语义，并通过静态校验与 `test_suite.py`；先把 T0–T3 的 20 题打牢，有卡环境再回来做 T4。
+
+    若机器有 GPU 却显示 CPU 回退，通常是装了 CPU 版 torch wheel（`torch.cuda.is_available()` 为 False）：重装 `pip install torch triton --index-url https://download.pytorch.org/whl/cu124`（Windows 需 triton-windows）后重跑 `./run.sh`。若启动很慢或误报 TIMEOUT，见 QA-GEN-015 的 Windows 环境说明。
+  tags: [Track4, CUDA, 环境探测]
+  related: [T4-01]
+
+- id: QA-GEN-007
+  category: 学习方法
+  question: "Hot 100 怎么刷？和 24 道手撕题怎么分配时间？"
+  answer: |
+    Hot 100 是 `library/leetcode_hot100/` 下的 100 道 LeetCode 高频题（id 形如 `LC001`、`LC1143`，即 `LC` + LeetCode 题号补零到至少 3 位，题号不连续），覆盖 17 个 pattern 专题，每题有题面、题解精讲、参考实现（Python 核心/ACM 模式与 C++）和测试用例。学习中心里可以阅读题解，也可以在内置「练习」编辑器写候选代码，提交后在本机子进程中跑测试，返回逐用例 PASS/FAIL 与 expected/actual；也可以直接「运行参考解」核对。
+
+    刷题策略：**按 pattern 专题集中刷，不按题号硬刷**。每个专题挑 5~8 题，先独立写 15~20 分钟（先口述思路与复杂度再动手），卡住再看题解精讲；做完一题总结「识别信号 → 模板 → 边界」，再进入下一题。先 Easy/Medium 打基础，Hard 按目标岗位取舍；Hot 100 不参与 SM-2，用「已学习/收藏」自行管理复习即可。
+
+    时间分配建议：24 道手撕是主线（VLM/后训练/加速岗的白板硬门槛），每天至少 1~2 道手撕 + 1 个专题的 Hot 100；面试前 2 周把重心切到 Hot 100 限时手写与口述，手撕题用 SM-2 维持手感。两者不要互相挤占：手撕练的是「看公式写张量/算子」，Hot 100 练的是「识别题型 + 边界 + 表达」。如果希望直接照表执行，可参考专题讲义 DOC005《14 天学习路线》。
+  tags: [Hot100, 刷题策略, LeetCode]
+  related: []
+
+- id: QA-GEN-008
+  category: 面试策略
+  question: "VLM 多模态面试怎么准备？83 题应该怎么用？"
+  answer: |
+    建议三轮：第一轮读 VLM001–VLM024（基础概念 + 视觉编码器），建立「编码器 + 映射器 + LLM」主线，讲清模态鸿沟、ViT/MAE/CLIP 的取舍；第二轮读 VLM025–VLM065（映射器、生成器、基石模型、模型拆解），能横向对比 LLaVA、BLIP-2、Qwen-VL、InternVL 每个设计解决什么问题；第三轮读 VLM066–VLM083（原生架构与落地 + 综合面试），练「落地选型、多模态 RAG、幻觉治理、微调经验」这类开放题。
+
+    用法上不要背全文：先遮住答案，用 30~60 秒口述主线，再展开对照 `key_points` 查漏，最后用 `follow_ups` 做追问自测；不确定的数字明确说「以论文为准」，不要硬编。结合 `library/tutorials/002_cv_multimodal` 与 `004_llm_vlm_agent_qa`，并用答疑中心的「本地知识库检索」查漏（BM25 检索返回原文片段与来源链接，不是 AI 生成答案，需要自己读来源）；DOC005《14 天学习路线》给出了 VLM 83 题与手撕、Hot 100 的逐日搭配。VLM 面试常继续追 Transformer 与手撕（RoPE、GQA、KV Cache、CLIP loss），所以务必配合 T1-02/T1-03/T1-04/T1-05/T1-06/T1-07 一起练，做到「能讲清取舍 + 能手写核心算子」。
+  tags: [VLM, 面试准备, 学习路线]
+  related: [VLM001]
+
+- id: QA-GEN-009
+  category: 使用指南
+  question: "答疑中心的「本地知识库检索」和「我的提问/笔记」怎么用？"
+  answer: |
+    「答疑中心」聚合四类 Q&A：VLM 面试题（83 道，含答题要点与追问）、手撕题的防伪追问（24 题）、Hot 100 题解的「面试追问」、通用答疑（即本文件）。支持按分类筛选与关键词搜索。
+
+    「本地知识库检索」是一个 **BM25 本地检索**（中文按字二元组 + 英文词切分，不联网、不调用 LLM）：索引范围覆盖 24 题教学讲义、Hot 100 题面与题解、VLM 答案与追问、专题讲义（DOC001–DOC004 与学习路线 DOC005）和答疑；输入自然语言问题后返回相关片段与来源条目，点击即可跳转原文。它擅长「帮你定位到哪篇原文讲过」，**不会自动生成答案或总结**，需要自己阅读来源后再下结论；检索词尽量具体（如「GQA KV Cache 显存」「模态鸿沟 阈值」「DPO log_ratio」），找不到就换同义词或英文缩写。
+
+    「我的提问/笔记」用于记录自己的疑问：可新增问题与笔记、关联具体条目和分类、编辑、标记已解决、删除；数据保存在服务端 SQLite `data/progress.db` 的 `qa_notes` 表（不是浏览器 localStorage）。学习进度（已学习/收藏/浏览计数/最近浏览时间）也存在同一数据库的 `learn_progress` 表，供学习中心顶栏汇总。仓库没有单独的「错题本」，答疑笔记就是你的复盘记录：建议写清「错因 + 下次触发的信号 + 正确做法」，二轮复习时优先看未解决项。
+  tags: [知识库检索, 答疑中心, 笔记]
+  related: []
+
+- id: QA-GEN-010
+  category: 面试策略
+  question: "45 分钟模拟考怎么用？交卷后重点看什么？"
+  answer: |
+    模拟考一键组卷：1 道 Track 0 工程数据结构题 + 1 道 T1/T2/T3 核心算子题（有 CUDA 时题库池也包含 T4），45 分钟倒计时，倒计时归零会提示交卷；模拟期间锁定参考答案与防伪追问，不能中途查看。做题时可用 `Ctrl/Cmd + Enter` 随时提交单题核验，单题判题不消耗套卷时间；交卷后对每题依次判题并生成核验报告，包含总耗时、失败次数、Shape 报错次数与各题 verdict。
+
+    建议在白板/排错阶段基本完成后，每周做 1~2 次模拟考，严格按真实面试节奏：先复述题目与边界 → 说思路与复杂度 → 手写 → 用正常 + 边界例子自测。交卷后不要只看「过没过」：按 verdict 定位是 Gate 1（禁用 API）、Gate 2（形状/边界）、Gate 3（数值/梯度）还是超时，再回看对应 `lecture.md` 章节与参考代码，把失败原因写进笔记；若是时间不够，记录每题实际耗时，优化「读题—建模」速度。学习中心与模拟考相互独立，不影响白板/排错/模拟考流程与 verdict。
+  tags: [模拟考, 45分钟, 面试策略]
+  related: []
+
+- id: QA-GEN-011
+  category: 学习方法
+  question: "怎么判断一道题是真的掌握了，而不是「看答案觉得会了」？"
+  answer: |
+    用四个可检验的信号判断：
+    1）**白板独立通过**：20~35 分钟内从 `starter.py` 独立写出，四重门禁全绿；不是对照参考实现逐行拼出来的。
+    2）**排错独立定位**：15 分钟内对 `buggy_1`/`buggy_2` 构造最小反例并修复，不靠反复试错或猜；能说清「为什么常规输入不报错、哪个边界触发」。
+    3）**追问能口述**：通关后不展开答案，能讲清 2~3 道防伪追问，并手算 KV Cache / 显存 / FLOPs 等数字；VLM/概念题则遮住答案 1 分钟讲主线 + 至少 1 个权衡代价，并答得出 `follow_ups`。
+    4）**隔期复现与迁移**：按 SM-2 隔 1 天、6 天、更久后重做仍能独立写对；换 shape（质数长度、S=1）、换数据类型（fp16/bf16）、换 mask 方向后仍能推对，而不是背下固定代码。
+
+    反之，出现「只能背、离开补全写不出、边界必挂、追问说不出为什么、重做总卡同一处」就是没掌握：回到 `lecture.md` 重看对应章节，重做白板与排错，并诚实把自评降为「生疏/一般」。
+  tags: [掌握标准, 自测, 学习方法]
+  related: []
+
+- id: QA-GEN-012
+  category: 学习方法
+  question: "为什么白板模式要关掉所有 AI 补全？会不会太不友好？"
+  answer: |
+    白板模式模拟牛客网/CoderPad 的真实面试环境：浏览器内置 Monaco 显式关闭所有自动补全、参数提示、内联建议、单词建议、Snippet、悬停文档与快速修复，只保留语法高亮；左侧的「战前数学与维度卡片」只给公式、shape、dtype 与禁用 API，不给任何代码提示。
+
+    关掉 AI 的目的不是折磨人，而是练「从公式和维度契约推导代码」的肌肉记忆：面试现场通常没有 Copilot/Cursor，也没有文档可查，如果平时靠补全写对，现场很容易在张量维度、边界 mask、dtype 还原这些细节上崩掉。仓库同时在 VSCode/Cursor 配置里关闭 Copilot、Cursor Tab、Codeium、Tabnine 等，并用 `.cursorignore` 屏蔽 `workspace/` 与 `problems/**/reference.py`、`buggy_*.py`；判题也在独立子进程执行，用户代码不会在主进程里被 import。
+
+    实用建议：白板阶段不要切出去查答案；卡住超过 15 分钟可以先看数学卡片、或主动 surrender 查看参考实现与追问，但前提是自己先写过一版。学习中心、讲义与题解用于复盘和补齐知识，而不是边看边抄；真正提升发生在「关掉提示还能写对」的那一刻。
+  tags: [零AI, 白板手撕, 学习环境]
+  related: []
+
+- id: QA-GEN-013
+  category: 判题机制
+  question: "遇到 FORBIDDEN_API 或 SHAPE_ERROR 该怎么处理？"
+  answer: |
+    **FORBIDDEN_API**：Gate 1 的 AST 静态扫描命中了该题 `meta.yaml` 的 `banned_calls`（例如手写 GQA 时用了 `F.scaled_dot_product_attention`/`nn.MultiheadAttention`，手写 Top-K 时用了 `heapq.nlargest`/`torch.topk`，手写 RMSNorm 时用了 `F.rms_norm` 等）；扫描支持 import 别名解析与全限定名展开。处理：按题目要求手写实现（如手写 softmax/attention/堆/归一化），根据报错给出的违规行号与调用名定位并移除；不要用 `getattr` 或字符串拼接绕过，既违背题目训练目标，也容易在追问时暴露短板。
+
+    **SHAPE_ERROR**：Gate 2 的 shapes/dtype 契约不满足，常见于只按常规 shape 能跑通、但在质数/非 2 次幂长度、`S=1`、全 0、非连续 `.transpose` 输入上出错，或输出结构/dtype 不对。处理：先对照 `meta.yaml` 的 `io_contract` 与 `lecture.md` 的维度推演表，打印每一步 shape/dtype；重点检查 `.view()` 与 `.reshape()`、transpose 后是否 `.contiguous()`、广播轴是否正确、mask 的维度与 dtype、中间统计量是否还原回输入 dtype。不要只在一个 shape 上 debug，把测试套件的 4 类用例逐条跑过去，直到 Gate 2 全过。
+
+    若正确性通过但性能一般，Gate 4 只报告、不判失败，可后续再优化；先保证 Gate 1–3 干净。
+  tags: [FORBIDDEN_API, SHAPE_ERROR, 判题机制]
+  related: []
+
+- id: QA-GEN-014
+  category: 判题机制
+  question: "NUMERICAL_FAIL 和 GRAD_FAIL 分别说明什么？怎么定位？"
+  answer: |
+    **NUMERICAL_FAIL**：Gate 3 的前向数值超出容差。看返回的 `max_abs_diff` / `max_rel_diff` 与首个出错元素索引，再对照 `lecture.md` 的数值稳定性章节排查：softmax 是否先减 max、fp16/bf16 下统计量（max/sum/平方和）是否用 fp32 累加、eps 的位置与大小、mask 填充是 `-inf` 还是 0、缩放因子 `1/sqrt(d)` 是否漏乘、归约轴是否写错、在线 softmax 的 rescale 公式是否正确。最有效的方法是缩小到最小 shape（如 `B=1,S=2`）逐中间量与参考实现对比，而不是盯着最终误差猜。
+
+    **GRAD_FAIL**：反向梯度与参考不一致、出现 NaN 或断梯度。常见原因：误用 `.detach()` 或 `no_grad()` 切断梯度；in-place 操作（如 `x += ...`、`x.mul_()`）破坏计算图或修改输入；mask 用了 0 或未用 `-inf` 导致梯度错误；重复 `backward()` 或未清零梯度；对需要梯度的输入/参数漏掉 `requires_grad`；量化/取整/硬阈值不可导或梯度实现不对。题目要求 `loss=(out*grad_out).sum().backward()`，逐张量比对输入与参数梯度；修复后同时检查前向仍过 Gate 2/3。
+
+    注意 fp16/bf16 各有容差，不要用「误差看起来不大」自我安慰；先用 fp32 跑通数值逻辑，再处理混合精度下的统计量精度与 dtype 还原。
+  tags: [NUMERICAL_FAIL, GRAD_FAIL, 数值稳定性]
+  related: []
+
+- id: QA-GEN-015
+  category: 判题机制
+  question: "TIMEOUT、RUNTIME_ERROR 怎么处理？判题很慢或误报超时怎么办？"
+  answer: |
+    **TIMEOUT**：判题在独立子进程中执行并设硬超时（CPU 题 15s / Triton 题 40s，另加启动与 benchmark 预算）；超时通常是代码里出现死循环、纯 Python 层大循环未向量化、Triton kernel 越界/配置导致长时间编译或执行，或复杂度写错（如注意力重复计算、O(n²) 爆掉）。处理：先检查循环边界、递归终止与张量化的归约轴；把中间结果 shape 打印出来确认没有意外放大；Triton 题确认 grid、block 与 mask 正确。Gate 4 的耗时只是报告，但整体超过硬超时仍会判 TIMEOUT。
+
+    **RUNTIME_ERROR**：用户代码 import 或执行时抛出异常，`error_summary` 会给出首行（如 `NameError`、`RuntimeError`），结合错误位置排查；常见原因包括在 CPU 环境创建/移动 CUDA 张量、shape 不匹配、除零、访问未初始化变量、`view` 非连续报错等。
+
+    若本机「判题启动很慢、`import torch` 要 100s+ 甚至误报 TIMEOUT」，多半不是题目问题，而是 Windows WMI 服务卡死 + 杀软实时扫描；仓库已内置 `engine/wincompat.py` 绕开 import torch 前的 WMI 查询。仍遇到可管理员执行 `Restart-Service winmgmt -Force`，并把项目目录加入杀软排除：`Add-MpPreference -ExclusionPath "<repo>"`。另外，无 CUDA 时 Track 4 返回的是 `SKIPPED_CUDA` 而不是 TIMEOUT，不计失败。
+  tags: [TIMEOUT, RUNTIME_ERROR, 环境问题]
+  related: []
+
+- id: QA-GEN-016
+  category: 面试策略
+  question: "通关后的防伪追问卡怎么用？面试里怎么答追问才加分？"
+  answer: |
+    白板四重门禁全绿后，界面会弹出该题 `meta.yaml` 里 2~3 道高频「面试官底层防伪追问」（例如「7B 模型、32 层、GQA 4 个 KV 头、FP16、8K 上下文的 KV Cache 占用多少 MB」），可展开标准核算公式与解析；看完后选择生疏 / 一般 / 熟练，写入 SQLite 并触发 SM-2 间隔复习。模拟考期间会锁定参考答案与防伪追问；平时也可以从题目页主动查看防伪追问做口述自测。
+
+    正确用法：先遮住解析，自己用 30~60 秒回答并手算数字，再展开对照；数字核算要写出公式与代入过程（如 KV Cache = 2 × 层数 × KV 头数 × head_dim × 序列长度 × batch × 每元素字节数），不确定就回看讲义与 reference 实现，不要把「看过」当「会算」。自评要诚实：答不出或算错就选「生疏」，1 天后会重新排进复习。
+
+    面试里追问加分的关键：先给结论与公式，再讲边界和取舍（例如 GQA 省 KV 显存但可能损失表达、fp16 要先算清字节数、mask 与 padding 会影响哪些计算），最后说明工程上怎么验证（单测、形状检查、数值对齐）；遇到不会的诚实说出推导思路，比硬编数字更能获得信任。
+  tags: [防伪追问, 面试策略, SM-2]
+  related: []

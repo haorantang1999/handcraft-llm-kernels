@@ -1,0 +1,24 @@
+id: VLM052
+slug: blip-vs-clip
+title: BLIP 比 CLIP 强在哪？
+category: 基石模型
+section: 五、基石模型
+difficulty: Medium
+tags: [BLIP, CLIP, 生成, 检索, 精排]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - CLIP 是纯判别式的排序器：能告诉你这张图和哪段文本最配，但输出不了新文本，也做不了区域级判断
+  - BLIP 引入图-文编码器（可做二分类匹配）和图-文解码器（可自回归生成），能力扩展到检索、描述生成、视觉问答三类
+  - 检索上通常也优于 CLIP：ITM 的难负样本挖掘带来更精细的判别能力，可在 ITC 粗筛之后做一轮精排
+  - 但 BLIP 的生成能力是在图像描述任务上训出来的，只能产出短描述，不具备对话和指令跟随能力——那是 LLaVA 这一代才解决的事
+follow_ups:
+  - question: BLIP 的检索为什么通常优于纯 CLIP？
+    answer: CLIP 只有 ITC 式的粗对齐，靠向量相似度排序；BLIP 除 ITC 外还有 ITM 图-文匹配，并用难负样本挖掘训练，判别更精细，可以在 ITC 粗筛后做一轮精排，因此检索效果通常更好。
+  - question: BLIP 已经能生成描述了，为什么还说它不具备对话能力？
+    answer: BLIP 的生成能力是在图像描述任务上训出来的，输出的是短描述，没有多样指令、多轮对话和指令跟随训练；真正的对话与指令遵循是 LLaVA 这一代用视觉指令微调才解决的。
+related_items: [T1-07, T2-01]

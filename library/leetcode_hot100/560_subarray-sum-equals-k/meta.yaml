@@ -1,0 +1,40 @@
+id: LC560
+number: 560
+slug: subarray-sum-equals-k
+title: 和为 K 的子数组
+difficulty: Medium
+topics:
+- 前缀和
+- 哈希
+pattern: 子串
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/subarray-sum-equals-k/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#560
+freq:
+  rank: 86
+  value: 79
+  companies:
+  - 字节跳动
+  - 微软
+  - 腾讯
+  - 美团
+  - 快手
+  - 滴滴
+  - 华为
+  - 阿里巴巴
+core:
+  kind: function
+  className: Solution
+  method: subarraySum
+  params:
+  - name: nums
+    type: int[]
+  - name: k
+    type: int
+  returns: int
+  mutates: -1
+compare: exact
+summary: 前缀和 + 哈希计数：记录每个前缀和出现的次数，遍历时累加 cnt[pre - k]。时间 O(n) / 空间 O(n)。

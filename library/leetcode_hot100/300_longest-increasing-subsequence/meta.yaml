@@ -1,0 +1,38 @@
+id: LC300
+number: 300
+slug: longest-increasing-subsequence
+title: 最长递增子序列
+difficulty: Medium
+topics:
+- 动态规划
+- 二分
+pattern: 动态规划
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/longest-increasing-subsequence/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#300
+freq:
+  rank: 19
+  value: 271
+  companies:
+  - 字节跳动
+  - 腾讯
+  - 快手
+  - 美团
+  - 百度
+  - 滴滴
+  - 阿里巴巴
+  - 华为
+core:
+  kind: function
+  className: Solution
+  method: lengthOfLIS
+  params:
+  - name: nums
+    type: int[]
+  returns: int
+  mutates: -1
+compare: exact
+summary: 贪心 + 二分：tails[i] 存长度为 i+1 的递增子序列最小末尾，lower_bound 替换或追加。时间 O(n log n) / 空间 O(n)。

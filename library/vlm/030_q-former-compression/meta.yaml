@@ -1,0 +1,24 @@
+id: VLM030
+slug: q-former-compression
+title: Q-Former 压缩 token 的原理是什么？
+category: 映射器与对齐
+section: 三、映射器
+difficulty: Hard
+tags: [Q-Former, 交叉注意力, Token压缩, BLIP-2]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 用一组固定数量的可学习 query（一般是 32 个）去「提问」图像特征：query 之间做自注意力，同时通过交叉注意力读编码器输出，最后输出固定 32 个 token
+  - 压缩来源很直接：输出长度由 query 数决定、与图像 patch 数无关，图多大多复杂都是固定长度
+  - 更重要的好处是与 LLM 解耦：Q-Former 可只用图文对单独训练，训完接到任意冻结 LLM 上，BLIP-2 因此能灵活换语言模型
+  - 代价：32 个 token 面对密集文本图信息容量不足，后来做文档理解的模型基本都放弃了这条路线
+follow_ups:
+  - question: 为什么 Q-Former 的输出长度与图像分辨率无关？
+    answer: Q-Former 的输出长度由可学习 query 的数量决定（一般 32 个），与图像 patch 数无关；交叉注意力只是把图像编码器输出中的信息读进这组 query，所以无论图多大多复杂，出来的都是固定 32 个 token。
+  - question: 文档理解模型为什么大多放弃了 Q-Former 路线？
+    answer: 32 个 token 面对密集文本图时信息容量不足，大量小字和版面细节会在压缩中丢失；文档场景需要保留更多视觉 token，因此后续模型转向动态分辨率、MLP 映射等减少压缩的方案。
+related_items: [T1-06, T1-05]

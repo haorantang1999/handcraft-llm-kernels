@@ -1,0 +1,136 @@
+{
+  "core": [
+    {
+      "ops": [
+        "MinStack",
+        "push",
+        "push",
+        "push",
+        "getMin",
+        "pop",
+        "top",
+        "getMin"
+      ],
+      "args": [
+        [],
+        [
+          -2
+        ],
+        [
+          0
+        ],
+        [
+          -3
+        ],
+        [],
+        [],
+        [],
+        []
+      ],
+      "expected": [
+        null,
+        null,
+        null,
+        null,
+        -3,
+        null,
+        0,
+        -2
+      ]
+    },
+    {
+      "ops": [
+        "MinStack",
+        "push",
+        "push",
+        "getMin",
+        "getMin"
+      ],
+      "args": [
+        [],
+        [
+          5
+        ],
+        [
+          3
+        ],
+        [],
+        []
+      ],
+      "expected": [
+        null,
+        null,
+        null,
+        3,
+        3
+      ]
+    },
+    {
+      "ops": [
+        "MinStack",
+        "push",
+        "push",
+        "top",
+        "pop",
+        "getMin"
+      ],
+      "args": [
+        [],
+        [
+          1
+        ],
+        [
+          2
+        ],
+        [],
+        [],
+        []
+      ],
+      "expected": [
+        null,
+        null,
+        null,
+        2,
+        null,
+        1
+      ]
+    },
+    {
+      "ops": [
+        "MinStack",
+        "push",
+        "getMin"
+      ],
+      "args": [
+        [],
+        [
+          0
+        ],
+        []
+      ],
+      "expected": [
+        null,
+        null,
+        0
+      ]
+    }
+  ],
+  "acm": [
+    {
+      "input": "7\npush -2\npush 0\npush -3\ngetMin\npop\ntop\ngetMin\n",
+      "output": "-3\n0\n-2\n"
+    },
+    {
+      "input": "6\npush 5\ngetMin\npush 3\ngetMin\npush 7\ngetMin\n",
+      "output": "5\n3\n3\n"
+    },
+    {
+      "input": "8\npush 1\npush 2\ntop\npop\ngetMin\npush -1\ngetMin\ntop\n",
+      "output": "2\n1\n-1\n-1\n"
+    },
+    {
+      "input": "4\npush -1\npush 0\ngetMin\ngetMin\n",
+      "output": "-1\n-1\n"
+    }
+  ]
+}

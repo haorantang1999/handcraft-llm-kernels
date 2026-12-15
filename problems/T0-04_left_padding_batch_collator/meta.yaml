@@ -1,0 +1,177 @@
+id: T0-04
+track: T0
+slug: left_padding_batch_collator
+title: 自回归推理 Left-Padding 动态组批与 Position IDs 构造器
+difficulty: Easy
+time_limit_min: 15
+requires_grad: false
+requires_cuda: false
+
+signature: "def collate_for_generation(sequences: list[list[int]], pad_token_id: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]"
+
+banned_calls:
+  - pad_sequence
+  - DataCollator
+
+core_formula: |
+  设 batch 内第 i 条序列长度 len_i，B = len(sequences)，L = max_i len_i，pad = pad_token_id。
+
+  input_ids:
+      offset_i = L - len_i                       # 左侧 pad 个数（右对齐）
+      input_ids[i,  :offset_i] = pad
+      input_ids[i, offset_i:]  = sequences[i]
+
+  attention_mask:
+      attention_mask[i, :offset_i] = 0
+      attention_mask[i, offset_i:] = 1
+
+  position_ids（跳过左侧 pad，真实 token 从 0 严格递增；pad 位置为 0）:
+      position_ids[i, :] = 0
+      position_ids[i, offset_i + t] = t,  t = 0, 1, ..., len_i - 1
+
+  三者均 shape [B, L]、dtype torch.long。
+  退化：B = 0 -> 三个 [0, 0] 空张量；len_i = 0 -> offset_i = L，整行 pad/mask=0/position=0。
+
+io_contract:
+  inputs:
+    - name: sequences
+      shape: "list[list[int]]，长度 B 可互不相等（B 可为 0；元素可为空序列）"
+      dtype: "list[int]（token id）"
+      note: "不得修改调用方传入的 list；纯 Python + torch.long 张量题，无浮点、无梯度"
+    - name: pad_token_id
+      shape: "标量 int"
+      dtype: "int"
+      note: "可为任意整数（包括负数），只用于填左侧 pad 区域"
+  outputs:
+    - name: input_ids
+      shape: "[B, L]"
+      dtype: "torch.long (int64)"
+      note: "Left-Padding：序列右对齐，左侧填 pad_token_id"
+    - name: attention_mask
+      shape: "[B, L]"
+      dtype: "torch.long (int64)"
+      note: "真实 token 为 1、左侧 pad 为 0"
+    - name: position_ids
+      shape: "[B, L]"
+      dtype: "torch.long (int64)"
+      note: "真实 token 从 0 严格递增，pad 位置为 0"
+
+roofline: |
+  本题是 CPU 侧数据编排（memcpy + 小整数写），无 FLOPs 意义上的 roofline，
+  但组批的 padding 浪费会直接转化为 GPU Prefill 的算力浪费：
+  - 组批内存：B=32、L=2048 时，3 个 int64 张量 = 3 × 32 × 2048 × 8B = 1.57MB/批；
+    这些数据随后还要 H2D 拷贝（PCIe 4.0 x16 ≈ 25GB/s → 单批 ~63us），
+    相比 GPU 上一个 Transformer 层的毫秒级耗时可以忽略。
+  - 算力浪费账本：Prefill 的 Attention/MLP FLOPs 与"参与计算的 token 数"成正比。
+    若 32 条序列长度在 [64, 2048] 均匀分布，平均长度 ≈ 1056，
+    则静态组批每个 batch 计算 B·L = 32 × 2048 = 65,536 个 token 位，
+    而有效 token 只有 ≈ 33,800 个，利用率 ≈ 51.6% —— 一半以上的 Prefill 算力
+    花在 pad token 上（mask 只是挡住注意力，矩阵乘本身照样算）。
+    这正是 Continuous Batching / PagedAttention 要把变长请求按 step 动态组批、
+    并把 KV 按块管理的原因：Decode 阶段每步只处理"当前仍在生成"的 ~B 个 token，
+    不存在 L × B 的 pad 空洞。
+
+edge_cases:
+  - "Batch 内包含长度为 1 和长度完全相等的序列"
+  - "返回 input_ids, attention_mask 以及跳过左侧 pad 严格从 0 递增的 position_ids"
+  - "空 batch 返回三个 shape [0, 0] 的 torch.long 张量"
+  - "batch 内含长度为 0 的序列时整行为 pad：input_ids=pad、mask=0、position=0"
+  - "乱序 batch 顺序（非顺序访问边界）"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "误用训练常用的 Right-Padding，导致批量自回归生成时最后位置取到 pad_token 的 logits"
+    root_cause: |
+      填充方向写反：input_ids 序列左对齐、pad_token 填在每行右侧（Right-Padding），
+      attention_mask 也相应右对齐。所有序列等长（或只有一条序列）时 offset=0，
+      与 Left-Padding 完全一致，因此常规等长 batch 下不报错、数值全对。
+      一旦 batch 内长度不齐，较短序列的最后一个位置就是 pad_token：
+      调用方按惯例取 logits[:, -1, :] 得到的是 pad 位置的分布，生成结果静默错误；
+      position_ids 也随右对齐发生整体错位。
+    symptom: "不等长 batch 下 input_ids / attention_mask / position_ids 全部列语义错位；等长 batch 完全正常"
+    detection: "Gate 3 数值比对：degenerate_len1_and_equal 用例（lengths=[1,6,6,1]）中 input_ids 期望 [[0,0,0,0,0,7],...]，实际 [[7,0,0,0,0,0],...] → NUMERICAL_FAIL"
+  - variant: 2
+    file: buggy_2.py
+    title: "Left-Padding 后直接用 torch.arange(max_len) 作为 position_ids"
+    root_cause: |
+      input_ids 与 attention_mask 的左填充都正确，但 position_ids 没有按每行的真实
+      长度从 0 重新累加，而是把 `torch.arange(L)` 广播到整个 batch：
+        - 短序列左侧 pad 位置拿到了 0,1,2,... 的非 0 位置值（契约要求 pad=0）；
+        - 真实 token 的位置从 L - len_i 开始，首 token 的绝对位置随 batch 内最长序列漂移。
+      等长 batch / 单条序列时 L - len_i = 0，输出完全正确，所以常规用例不报错。
+      批量 Decode / chunked prefill 依赖 position_ids 与 KV Cache 写入位置严格对应，
+      绝对位置漂移会让 RoPE 相位、KV cache 索引和推理引擎的调度对不上。
+    symptom: "不等长 batch 下 position_ids 整体错位（pad 位置非 0、真实首 token 位置非 0）；等长 batch 完全正常"
+    detection: "Gate 3 数值比对：degenerate_len1_and_equal 用例中 position_ids 期望第 0 行 [0,0,0,0,0,0]、实际 [0,1,2,3,4,5] → NUMERICAL_FAIL"
+
+defense_qa:
+  - question: "为什么 SFT 训练通常可以用 Right-Padding，而 Batch 批量自回归 Decode 必须用 Left-Padding（或 Continuous Batching）？"
+    answer: |
+      两者的"取哪个位置的输出"不同：
+      1. SFT 训练：loss 在全部 Token 上计算，并用 labels=ignore_index(-100) 把 pad 位置
+         屏蔽掉；position_ids 也可以由 attention_mask 的 cumsum 逐行推出，所以 pad 放左放右
+         都不影响有效位置与 loss（只要 mask/labels 对齐）。
+      2. 批量 Decode：每一步只需要每条序列"最后一个真实 token"的输出 logits。
+         - Left-Padding：所有行右对齐，最后一列恒为真实 token，直接 `hidden[:, -1, :]`
+           即可，零 gather；
+         - Right-Padding：短序列的最后一列是 pad，必须按每条序列的长度做一次
+           `logits[i, len_i-1, :]` 的逐行 gather；一旦忘记 gather 就静默取到 pad 的分布
+           （本变体 buggy_1 就是这样出错的）。
+      3. 此外 Left-Padding 让 position_ids 与 KV Cache 的写入位置对齐更自然；
+         Continuous Batching（vLLM）进一步按 step 动态增减 batch 成员，彻底去掉静态 padding。
+    calculation: |
+      设 B=32、hidden D=4096、词表 V=152,064、FP16。
+      若每步都物化 [B, 1, V] 的 logits：32 × 1 × 152,064 × 2B = 9.73MB/step，
+      50 tokens/s 下约 486MB/s 的持续写回，已经不小；
+      若实现不裁剪直接物化 [B, L, V]（L=2048）：32 × 2048 × 152,064 × 2B ≈ 19.9TB，
+      显然必须只取最后位置。Left-Padding 下"最后位置"直接是 `[:, -1]`（1 次切片），
+      Right-Padding 下需要 32 次逐行 gather（索引 logits[i, len_i-1]），
+      额外暴露 32 个读地址 + 一次拼接，memory-bound 的 Decode 步长会被放大数十微秒。
+
+  - question: "Left-Padding 后若直接用 torch.arange(max_len) 当 position_ids，RoPE 旋转角度会怎么漂移？为什么仍然必须逐行从 0 构造？"
+    answer: |
+      对纯 RoPE 的自注意力而言，q/k 只依赖相对位置差：一行内所有真实 token 统一平移 Δ
+      时，任意两个真实 token 的相对角度不变，所以"单行内"数学上确实不敏感；
+      但 position_ids 在真实系统里不止服务注意力：
+      1. 长度不齐的 batch 中每行 Δ_i = L - len_i 不同，pad 位置也被赋了非 0 位置值；
+         一旦实现把 pad 位置也写进 KV Cache（或 mask 写错），pad 的旋转相位就参与打分；
+      2. Decode 继续生成时，下一步 position 应该 = 已缓存长度（len_i），
+         若沿用 arange 的口径会与 past_len 对不上，chunked prefill / prefix cache
+         复用时会错位；
+      3. ALiBi、绝对位置 embedding、位置插值/外推、多模态位置编码等方案依赖绝对位置；
+      4. 训练（SFT 常用 cumsum 推导）与推理（arange）口径不一致会造成分布偏移。
+      正确做法只有一条：每行按 attention_mask 跳过左侧 pad，真实 token 从 0 严格递增。
+    calculation: |
+      RoPE 角度：θ(pos, i) = pos · base^(-2i/d)，d_head=128，base=10000。
+      i=0：频率 = 10000^0 = 1.0 rad/pos；i=1：10000^(-2/128) ≈ 0.866 rad/pos；
+      i=63：10000^(-126/128) ≈ 1.15e-4 rad/pos。
+      设 batch 内最长 L=2048、某序列 len=10，则 arange 口径下首真实 token 位置 = 2038：
+        - i=0 相位误差 = 2038 × 1.0 = 2038 rad ≡ 2038 mod 2π ≈ 2.25 rad（约 129°，完全错相）；
+        - i=63 相位误差 = 2038 × 1.15e-4 ≈ 0.234 rad（约 13.4°）。
+      而正确口径下首 token 位置为 0，误差为 0；每行位置必须独立计算，不能用 L 广播。
+
+  - question: "静态 batch + padding 的利用率损失有多大？Continuous Batching / PagedAttention 是如何消除这部分浪费的？"
+    answer: |
+      静态组批每个 batch 的计算槽位是 B × L（L 取 batch 内最长），有效 token 是 Σlen_i，
+      利用率 = Σlen_i / (B·L)。长度方差越大浪费越多，Prefill 的矩阵乘不会因为 mask 而少算。
+      Continuous Batching 的做法：
+      1. 调度器每个 iteration 重新挑选"还有生成任务"的请求组成当前批次，完成后立即换出、
+         新请求立即插入，batch 内不存在"等最长的空转槽位"；
+      2. Decode 阶段每步每序列只送 1 个 token，根本没有 padding 列；
+      3. PagedAttention 把 KV Cache 切成固定大小 block 按需分配（16 tokens/block），
+         消除"按最大长度预留"造成的显存碎片与浪费；
+      4. Prefill 也可以 chunked 化，与 Decode 混排（如 vLLM 的 piggyback）。
+    calculation: |
+      静态组批：B=32，序列长度在 [64, 2048] 均匀分布，期望 Σlen_i ≈ 32 × 1056 = 33,792，
+      而每 batch 计算 B × L = 32 × 2048 = 65,536 token 位 → 利用率 ≈ 51.6%，
+      即约 48.4% 的 Prefill 算力被 pad 吃掉。
+      若单请求 2048 token 的 Prefill 在 A100 上耗 8ms（7B 模型约 2·N·S = 2×7e9×2048 ≈ 28.7 TFLOPs，
+      按 312 TFLOPS FP16 理论值算 ~92ms 上限、实际约 20-30ms），
+      则静态组批每个 batch 要多花接近一倍时间；Continuous Batching 下 32 个请求总 Prefill
+      只需要 ≈ 33,792 token 对应的算力，理论上省下 ~48% 的 Prefill 时间。
+      显存侧：按 L=2048 预留 KV，7B/32层/H_kv=4/d_head=128/FP16 单序列 = 2×32×4×128×2048×2B = 128MB，
+      32 条静态预留 = 4GB；PagedAttention 按实际长度 1056 平均分配 ≈ 2.07GB，省 ~1.9GB。
+
+mock_fit: ["T0", "T2"]
+tags: ["data-preprocess", "left-padding", "position-ids", "batching", "inference"]

@@ -1,0 +1,85 @@
+{
+  "//": "handcraft-llm-kernels :: zero-AI whiteboard sandbox configuration.",
+  "//1": "Everything under workspace/ must behave like a bare interview whiteboard:",
+  "//2": "no AI completion, no parameter hints, no inline suggestions, no quick fixes.",
+  "//3": "GitHub Copilot / Copilot Chat / Cursor / Tabnine / Codeium / Continue are hard-disabled.",
+
+  "editor.quickSuggestions": {
+    "other": false,
+    "comments": false,
+    "strings": false
+  },
+  "editor.suggestOnTriggerCharacters": false,
+  "editor.parameterHints.enabled": false,
+  "editor.inlineSuggest.enabled": false,
+  "editor.snippetSuggestions": "none",
+  "editor.wordBasedSuggestions": "off",
+  "editor.acceptSuggestionOnEnter": "off",
+  "editor.acceptSuggestionOnCommitCharacter": false,
+  "editor.tabCompletion": "off",
+  "editor.suggest.showWords": false,
+  "editor.suggest.showSnippets": false,
+  "editor.hover.enabled": false,
+  "editor.lightbulb.enabled": "off",
+  "editor.codeActionsOnSave": {
+    "source.fixAll": "never",
+    "source.organizeImports": "never",
+    "quickfix": "never"
+  },
+  "editor.formatOnSave": false,
+  "editor.formatOnType": false,
+  "editor.formatOnPaste": false,
+  "editor.renderWhitespace": "boundary",
+  "explorer.decorations.badges": false,
+  "problems.decorations.enabled": false,
+
+  "github.copilot.enable": {
+    "*": false,
+    "plaintext": false,
+    "markdown": false,
+    "python": false
+  },
+  "github.copilot.inlineSuggest.enable": false,
+  "github.copilot-chat.enabled": false,
+  "github.copilot.editor.enableAutoCompletions": false,
+  "github.copilot.advanced": {
+    "debug.overrideEngine": "disabled"
+  },
+  "cursor.cpp.enablePartialAccepts": false,
+  "cursor.composer.enabled": false,
+  "cursor.chat.enabled": false,
+  "cursor.tab.enabled": false,
+  "cursor.cmdk.enabled": false,
+  "cursor.ai.enabled": false,
+  "cursor.general.enableAutoComplete": false,
+  "tabnine.experimentalAutoImports": false,
+  "codeium.enableConfig": {
+    "*": false,
+    "python": false
+  },
+  "continue.enableTabAutocomplete": false,
+  "continue.enableQuickActions": false,
+  "continue.enableConsole": false,
+  "supermaven.enable": false,
+
+  "python.analysis.autoImportCompletions": false,
+  "python.analysis.completeFunctionParens": false,
+  "python.analysis.inlayHints.functionReturnTypes": false,
+  "python.analysis.inlayHints.variableTypes": false,
+  "python.analysis.inlayHints.parameterNames": false,
+  "python.analysis.indexing": false,
+  "python.analysis.typeCheckingMode": "off",
+  "python.languageServer": "None",
+  "jupyter.enableExtendedPythonKernelCompletions": false,
+
+  "files.watcherExclude": {
+    "**/data/*.db*": true,
+    "**/.tmp/**": true,
+    "**/problems/**/reference.py": true
+  },
+  "search.exclude": {
+    "**/problems/**/reference.py": true,
+    "**/problems/**/buggy_*.py": true,
+    "**/web/vendor/**": true
+  }
+}

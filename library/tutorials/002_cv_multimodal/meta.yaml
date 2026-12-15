@@ -1,0 +1,13 @@
+id: DOC002
+slug: cv-multimodal
+title: CV 与多模态高频考点
+category: 多模态
+description: 覆盖 ResNet、检测分割、ViT、扩散模型与多模态大模型的高频问法与答题要点，适合系统补齐 CV 基础、准备 VLM 多模态岗位面试。
+order: 2
+reading_min: 30
+source:
+  repo: Haotian14/Algorithm-Review-Handbook
+  path: docs/06-cv-multimodal.md
+  license: MIT
+  commit: d96293cccfa40cf5bb3abf8f71bd6fbe94f2efcb
+  url: https://github.com/Haotian14/Algorithm-Review-Handbook/blob/main/docs/06-cv-multimodal.md

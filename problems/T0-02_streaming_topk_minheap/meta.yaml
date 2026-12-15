@@ -1,0 +1,150 @@
+id: T0-02
+track: T0
+slug: streaming_topk_minheap
+title: 手写最小堆实现流式 Top-K Token 筛选
+difficulty: Medium
+time_limit_min: 20
+requires_grad: false
+requires_cuda: false
+
+signature: "def streaming_topk(scores: list[float], token_ids: list[int], k: int) -> list[tuple[float, int]]"
+
+banned_calls:
+  - heapq
+  - sort
+  - sorted
+  - torch.topk
+  - np.argpartition
+
+core_formula: |
+  Top-K(v) = 按排序键 key(token) = (score, -token_id) 取前 k 大（即 score 降序、token_id 升序）。
+
+  流式最小堆算法（K = min(k, V)）：
+    heap = []                       # 大小 <= K 的最小堆，堆顶 = 当前 Top-K 中最差的候选
+    for token in tokens:            # O(V)
+        if len(heap) < K:  push(heap, item)                # O(log K)
+        elif worse(heap[0], item): replace_root(heap, item) # O(log K)，否则 O(1) 丢弃
+    answer = reverse([pop(heap) for ...])                  # O(K log K)
+
+  worse(a, b) = a.score < b.score 或 (a.score == b.score 且 a.token_id > b.token_id)
+
+  复杂度：时间最坏 O(V·log K)（V 次堆顶比较 + 至多 V 次 O(log K) 下沉），
+          空间 O(K)；全排序对照组：时间 O(V·log V)，空间 O(V)。
+
+io_contract:
+  inputs:
+    - name: scores
+      shape: "[V]，V = 词表大小（可为 0）"
+      dtype: "list[float]（Python 原生浮点）"
+      note: "允许大量相同分数；k 可大于 V；纯 Python 题，无张量"
+    - name: token_ids
+      shape: "[V]，与 scores 逐位对应"
+      dtype: "list[int]"
+      note: "长度必须与 scores 相等，否则抛 ValueError；值不要求有序（乱序/交错输入也要正确）"
+    - name: k
+      shape: "标量 int"
+      dtype: "int"
+      note: "k <= 0 返回 []；k > V 时返回全部 V 个"
+  outputs:
+    - name: topk
+      shape: "[min(k, V)]，元素为 (score, token_id) 二元组"
+      dtype: "list[tuple[float, int]]"
+      note: "score 严格降序；score 并列时 token_id 必须严格升序（确定性 tie-break）"
+
+roofline: |
+  本题是纯 Python 算法题，瓶颈是 CPU 指令/比较次数而不是 HBM 带宽，但账本完全同构于
+  GPU 上的 top-k 采样 kernel：
+  - 流式最小堆的比较次数 ≈ V（堆顶比较）+ (#替换) × log2 K；最坏 V·log2 K。
+    以 V = 152,000（Qwen 词表量级）、K = 50 为例：
+      堆顶比较 152,000 次 + 替换下沉 152,000 × ceil(log2 50) = 152,000 × 6 ≈ 91 万次，
+      合计 ≈ 1.06e6 次比较；额外内存只有 50 个二元组（~4KB）。
+  - 全排序对照：V·log2 V ≈ 152,000 × 17.2 ≈ 2.6e6 次比较，还需要 V 个元素的
+    临时数组（152,000 × ~32B ≈ 4.9MB）并写回全部 V 个结果。
+  - 因此在采样热路径上，流式堆把比较量压到全排序的 ~40%，内存压到 ~0.1%；
+    在 GPU 上这等价于把 "O(V log V) 的 sort kernel + 全量 HBM 往返" 降成
+    "O(V log K) 的单 pass scan"，是 vLLM / SGLang 采样器选择 top-k 流式筛选的原因。
+
+edge_cases:
+  - "k 大于词表长度"
+  - "存在相同 score 时按 token_id 升序保持确定性输出"
+  - "k=1 退化场景"
+  - "乱序/交错 token_id 输入流（非顺序访问边界）"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "sift_down 下沉时只比较左子节点，漏掉右子节点更差的情况"
+    root_cause: |
+      _sift_down 里 `child = left` 之后直接拿 heap[left] 与当前节点比较，没有先比较
+      right = left + 1 是否比 left 更差。当右子节点更差（更小）时，堆顶会被换成
+      一个并非全局最差的元素，最小堆性质被静默破坏：流式淘汰阶段用错误的堆顶做
+      "是否替换"判断，误杀本应保留的高分候选；最终 heappop 顺序也不单调。
+      k<=2 或堆内只有一个子节点时 bug 完全不暴露（这也是它看起来"能跑对"的原因）。
+    symptom: "特定到达顺序下 Top-K 集合本身出错（高分候选被低分候选挤出），且输出顺序错乱；任何情况下都不报错"
+    detection: "Gate 3 数值比对：degenerate_right_child_trap 用例（k=3，scores=[1.0,3.0,2.0,2.5,2.75]）中堆顶被换成 2.5 后失效，最终返回 [(3.0,1),(2.0,2),(2.75,4)] 而非 [(3.0,1),(2.75,4),(2.5,3)] → NUMERICAL_FAIL"
+  - variant: 2
+    file: buggy_2.py
+    title: "相同分数未做二级 tie-breaker 比较导致输出顺序不稳定"
+    root_cause: |
+      _is_worse 只写了 `left[0] < right[0]`，没有在 score 相等时比较 token_id。
+      于是并列分数之间既没有确定的"谁更差"定义：流式淘汰阶段分数相同的后来者
+      会被直接丢弃（保留下来的 token 取决于到达顺序），最终 heappop 的并列项顺序
+      也由堆内部布局决定。分数两两互异时行为与参考实现完全一致，不报错、不告警。
+    symptom: "大量 logits 并列（fp16/量化后极常见）时，输出的 token_id 顺序随机且可能与正确集合不一致，同一输入多次运行结果不可复现"
+    detection: "Gate 3 数值比对：degenerate_ties 用例（k=3，scores 全为 0.5，token_ids=[5,3,9,1,7]）期望 [(0.5,1),(0.5,3),(0.5,5)]，实际保留并返回 [(0.5,3),(0.5,9),(0.5,5)] → NUMERICAL_FAIL"
+
+defense_qa:
+  - question: "词表大小 V=152000，取 Top-50，维护大小为 K 的最小堆时间复杂度是多少？相比全排序快多少？"
+    answer: |
+      流式最小堆：先 O(K) 建堆；随后 V-K 个元素每个与堆顶做 1 次比较（O(1)），
+      只有优于堆顶才执行一次 replace_root 下沉 O(log K)。所以最坏时间 O(V·log K)，
+      空间 O(K)。最优/平均情况下大部分元素直接被丢弃，实际比较次数接近 V。
+      全排序：O(V·log V) 时间 + O(V) 空间，再取前 50。
+      因为 log2(50) ≈ 5.67，而 log2(152000) ≈ 17.2，流式堆的理论比较量只有全排序的
+      约 1/3；且不需要分配/写回 V 个元素的排序缓冲。
+    calculation: |
+      V = 152,000，K = 50，ceil(log2 50) = 6。
+      流式堆最坏比较次数 = (V-K)（堆顶比较）+ V × 6（下沉）≈ 151,950 + 912,000 ≈ 1.06e6。
+      全排序（归并/快排/堆排）≈ V · log2 V = 152,000 × 17.21 ≈ 2.62e6 次比较，
+      再加 O(V) 的取前 50 遍历。
+      比较量之比 = 2.62e6 / 1.06e6 ≈ 2.5，即理论最少省掉 60% 比较；
+      内存：堆 50 × (float + int) ≈ 50 × 32B ≈ 1.6KB（加对象头 ~4KB），
+      全排序缓冲 152,000 × 32B ≈ 4.9MB，差 ~1000 倍。
+      若在 GPU 上：torch.topk 走 sort-based kernel 峰值显存 O(V)，而流式 kernel 只需 O(K) SRAM。
+
+  - question: "为什么流式 Top-K 维护的是最小堆，而不是最大堆？K 和 V 谁决定堆的大小？"
+    answer: |
+      因为流式筛选需要随时回答"当前 Top-K 里最差的那个是谁"，用来和下一个候选比较。
+      最小堆在堆顶恰好给出 K 个元素中的最小值，即"保活门槛"：新元素只有比门槛更好
+      才需要进入（O(log K) 替换），否则 O(1) 丢弃。若用大小为 K 的最大堆，堆顶是
+      当前第 1 名，拿它做淘汰判据是错的；若用大小为 V 的最大堆建全量堆，
+      则内存回到 O(V)、建堆 O(V)、再弹 K 次 O(K log V)，丧失了流式的空间优势。
+      堆的大小由 K（截断后的 min(k,V)）决定，与 V 无关；最终弹出 K 次再反转，
+      得到 score 降序（tie 按 token_id 升序）的结果。
+    calculation: |
+      V=152,000，K=50：
+      - 方案 A（最小堆 K）：内存 O(50)，最坏 O(V log 50) ≈ 1.06e6 次比较，输出需 K 次 heappop
+        = 50 × log2 50 ≈ 300 次比较；
+      - 方案 B（最大堆 V）：建堆 O(V)=152,000，内存 O(V) ≈ 4.9MB；再弹 50 次 O(K log V)
+        = 50 × 17.2 ≈ 860 次比较，总量 ≈ 15.3 万次（比较上看起来少，但内存和建堆是 O(V)，
+        在流式/显存受限场景不可接受；且 logits 本就在显存里，多一份 O(V) 缓冲就要多一次 HBM 往返）。
+      结论：流式场景选方案 A；如果 V 小且必须一次拿全排序结果（如 beam search 的完整 beam），
+      才会回到全排序。
+
+  - question: "分数并列时为什么必须做 token_id 二级 tie-break？fp16 logits 下这种并列有多常见？"
+    answer: |
+      Top-K 的边界（第 K 名与第 K+1 名同分）决定了哪个 token 被保留；若 tie-break 不确定，
+      同一请求在相同 logits 下可能采样到不同候选，导致评测不可复现、分布式各样卡结果不一致。
+      工程上统一约定：score 降序，score 相等时 token_id 升序（小 id 优先），
+      这样输出是输入集合的确定性函数。fp16 只有 10 bit 尾数，量化后大量 logits 会落在
+      同一可表示值上，并列并不罕见。
+    calculation: |
+      fp16 相对精度 = 2^-11 ≈ 4.88e-4。设 logits 绝对值约 5，则相邻可表示值间隔
+      ulp ≈ 5 × 4.88e-4 ≈ 2.44e-3。若 logits 近似 N(0, 3²)，排序后相邻两名间距
+      期望约 3/152000 ≈ 2e-5，远小于 ulp —— 意味着排序后相邻候选大概率落在同一 fp16
+      网格点上。粗略上界：V × P(相邻间距 < ulp) ≈ 152,000 × (2.44e-3 / 6) ≈ 62 个
+      相邻并列点；Top-50 边界恰好命中并列的概率与这 62 个点相关，因此 tie-break 是
+      采样器正确性（而不是锦上添花）的一部分。
+
+mock_fit: ["T0", "T2"]
+tags: ["data-structure", "top-k", "min-heap", "sampling", "tie-break"]

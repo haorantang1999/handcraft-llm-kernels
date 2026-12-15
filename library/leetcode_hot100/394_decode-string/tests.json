@@ -1,0 +1,56 @@
+{
+  "core": [
+    {
+      "args": [
+        "3[a]2[bc]"
+      ],
+      "expected": "aaabcbc"
+    },
+    {
+      "args": [
+        "3[a2[c]]"
+      ],
+      "expected": "accaccacc"
+    },
+    {
+      "args": [
+        "2[abc]3[cd]ef"
+      ],
+      "expected": "abcabccdcdcdef"
+    },
+    {
+      "args": [
+        "a"
+      ],
+      "expected": "a"
+    },
+    {
+      "args": [
+        "10[ab]"
+      ],
+      "expected": "abababababababababab"
+    }
+  ],
+  "acm": [
+    {
+      "input": "3[a]2[bc]\n",
+      "output": "aaabcbc\n"
+    },
+    {
+      "input": "3[a2[c]]\n",
+      "output": "accaccacc\n"
+    },
+    {
+      "input": "2[abc]3[cd]ef\n",
+      "output": "abcabccdcdcdef\n"
+    },
+    {
+      "input": "abc3[cd]xyz\n",
+      "output": "abccdcdcdxyz\n"
+    },
+    {
+      "input": "10[a]\n",
+      "output": "aaaaaaaaaa\n"
+    }
+  ]
+}

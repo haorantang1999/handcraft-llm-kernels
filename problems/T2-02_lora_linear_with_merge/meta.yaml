@@ -1,0 +1,151 @@
+id: T2-02
+track: T2
+slug: lora_linear_with_merge
+title: LoRA 低秩适配线性层（初始化、冻结控制与推理无损权重合并/卸载）
+difficulty: Medium
+time_limit_min: 25
+requires_grad: true
+requires_cuda: false
+
+signature: "class LoRALinear(nn.Module): forward(self, x: torch.Tensor) -> torch.Tensor; merge(self) -> None; unmerge(self) -> None"
+
+banned_calls:
+  - peft
+
+core_formula: |
+  # 训练期（未合并）：基座冻结，只训练低秩分支
+  W0 ∈ R^{out×in}，A ∈ R^{r×in}，B ∈ R^{out×r}，scaling = alpha / r
+  y = x W0^T + scaling · ( (x A^T) B^T )        # x: [B, S, in] -> y: [B, S, out]
+  W0.requires_grad = False，只有 A、B 参与优化
+
+  # 初始化：B = 0 ⇒ 第 0 步 delta = 0，模型输出与预训练基座逐位相同
+  y|_{step 0} = x W0^T                          # 恒等性（不破坏预训练能力）
+
+  # 推理期合并（merge）：把低秩增量折叠进基座权重，消除额外两次小矩阵乘
+  W' = W0 + scaling · (B A)                     # 形状严格为 [out, in]，与 nn.Linear.weight 一致
+  y = x W'^T
+
+  # 卸载（unmerge）：精确减回去
+  W0 = W' - scaling · (B A)
+
+  # 幂等：merge() 必须用 self.merged 标志保护，重复调用不得二次叠加
+  merge(); merge()  ⇒  W' 不变（而不是 W0 + 2·scaling·B A）
+
+io_contract:
+  inputs:
+    - name: x
+      shape: "[B, S, in_features]（也支持任意前导维 [*, in_features]）"
+      dtype: "与模块参数 dtype 一致（float32 / float16 / bfloat16）"
+      note: "必须支持非连续（transpose 后）输入"
+  parameters:
+    - name: base.weight
+      shape: "[out_features, in_features]"
+      dtype: "同模块 dtype"
+      note: "预训练基座权重，requires_grad 必须为 False（冻结）"
+    - name: lora_A
+      shape: "[r, in_features]"
+      dtype: "同模块 dtype"
+      note: "随机初始化（kaiming），全零初始化的是 lora_B 而不是 lora_A"
+    - name: lora_B
+      shape: "[out_features, r]"
+      dtype: "同模块 dtype"
+      note: "必须全 0 初始化，保证 step=0 时 delta = 0"
+  outputs:
+    - name: y
+      shape: "[B, S, out_features]"
+      dtype: "与输入 x.dtype 严格一致"
+      note: "merge() 后 forward 只走基座路径，输出与 merge 前在 1e-5 内一致"
+
+roofline: |
+  LoRA 的收益在"训练显存"和"推理延迟"两端：
+  1) 训练：基座 W0 [4096×4096] FP16 = 33.55 MB/层，冻结后无需存 AdamW 的
+     m/v（各 4 Byte/参数，fp32）与梯度；可训练参数只有 r·(in+out)。
+     in=out=4096, r=16 时 Δparams = 16·8192 = 131072 ≈ 0.13M，仅占基座 16.78M 的 0.78%。
+     单层优化器状态从 (4+4+2)×16.78M ≈ 168 MB 降到 0.8 MB 量级。
+  2) 推理 Decode（B·S=1）是纯 Memory-bound：读 W0 33.55 MB @ 3.35 TB/s ≈ 10.0 µs；
+     未合并的 LoRA 还要额外读 A、B（0.5 MB）并启动两个 GEMV，延迟约 +5~10%，
+     而且在 vLLM/SGLang 的 Batch 化 kernel 里无法与 base GEMV 融合。
+     merge 后权重变成单一 [out, in] 矩阵，额外开销归零（代价是一次性 O(out·in) 写回）。
+     注意：量化基座（Int4/NF4）无法无损 merge 回低比特存储，这是 QLoRA 推理的固有限制。
+
+edge_cases:
+  - "初始化时 lora_B 全 0 保证 step=0 输出与原 Linear 完全相等"
+  - "基座 weight.requires_grad 必须为 False"
+  - "重复调用 merge() 具有幂等保护不可二次叠加权重"
+  - "merge 后前向输出与未 merge 前向输出在 1e-5 内对齐"
+  - "merge() 的权重增量严格等于 scaling · (lora_B @ lora_A)，形状 [out, in] 不能转置"
+  - "unmerge() 必须精确恢复原始基座权重（不残留增量）"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "merge() 时增量权重漏乘 alpha/r 缩放因子"
+    root_cause: |
+      _delta_weight() 在 merge 分支里写成了 ``lora_B @ lora_A`` 而漏掉 ``* self.scaling``。
+      训练期 forward 走的是自己正确的低秩分支（带 scaling），所以 loss / 梯度全部正常；
+      merge() 之后基座权重只加了未缩放的低秩增量，输出立刻偏离 merge 前的结果。
+      当 alpha == r（scaling == 1）时这个 bug 完全不可见，只有 alpha != r 时暴露 ——
+      而工业配置几乎总是 alpha = 2r 甚至 alpha = r·sqrt(r)。它不报错、不告警，
+      只在"导出合并模型"那一刻静默地降低精度，是 LoRA 部署事故的经典来源。
+    symptom: "merge 前后输出不再一致（偏差量为 (1 - scaling)·x(B A)^T），导出模型的推理精度下降"
+    detection: "post_check 校验 merge 权重增量 == scaling·(B@A) 且 merge 前后前向输出 1e-5 对齐 -> NUMERICAL_FAIL"
+  - variant: 2
+    file: buggy_2.py
+    title: "merge() 缺少 self.merged 幂等保护，连续两次 merge 把增量叠加了两遍"
+    root_cause: |
+      merge() 直接执行 ``self.base.weight.data.add_(scaling · B A)`` 并置 merged=True，
+      但没有在入口处判断 ``if self.merged: return``。第一次 merge 正确；若框架/调用方
+      因为重试、梯度检查点恢复、导出流程重复触发而第二次调用 merge()，
+      增量被叠加两次得到 W0 + 2·scaling·B A。
+      此时前向仍然"不报错"，只是输出偏离，且 unmerge() 只会减一次，
+      权重再也回不到原始状态 —— 幂等性是 merge 这类"有状态原地修改"接口的硬性要求。
+    symptom: "第二次 merge 后权重比预期多一份低秩增量，unmerge 也无法恢复原始权重"
+    detection: "post_check 连续调用两次 merge() 后比较权重（第二次必须无任何变化）-> NUMERICAL_FAIL"
+
+defense_qa:
+  - question: "如果对 W4A16 量化后的基座模型做 QLoRA 微调，推理时还能直接把 FP16 的 LoRA 权重无损 merge 回 Int4 权重里吗？为什么？"
+    answer: |
+      不能"无损"merge 回 Int4 存储。QLoRA 的基座权重是按 group（常见 64/128 个元素一组）
+      做非对称量化存成 4-bit + zero/scale，量化的可表示集合是离散的：
+      W_dequant = (q - zero) · scale。而 LoRA 增量 scaling·B A 是任意浮点值，
+      想合并只能 W_fp = W_dequant + scaling·B A 然后再重新量化回 4-bit，
+      这一步会重新引入量化误差（甚至因为增量把绝对值推大而改变 group 的 absmax，
+      导致整体 scale 变大、其它元素精度同步下降），因此"合并"在数值上不是恒等变换。
+      工程上的正确做法：推理时保留 LoRA 分支，在反量化后的 FP16/BF16 激活路径上
+      额外做两次 rank-r GEMV（vLLM 的 LoRA adapter 就是这样做的），
+      或者把量化基座反量化成 FP16 后再 merge —— 但那已经不是 W4A16 了。
+    calculation: |
+      以 in=out=4096、group_size=128、NF4（4 bit）为例：
+      基座存储 = 4096·4096·0.5 B = 8.39 MB；FP16 反量化后 = 33.55 MB。
+      LoRA r=16 的增量 = 16·(4096+4096) = 131072 参数，FP16 = 0.26 MB。
+      若把 0.26 MB 的浮点增量直接加到 8.39 MB 的 4-bit 张量上，
+      每个 group 的 scale 需重新计算：设原 group absmax=0.5、scale=0.5/7≈0.0714（NF4 归一化后），
+      量化步长为 scale；LoRA 增量若带来 0.05 的偏移，相当于 0.7 个量化步长的系统性偏差，
+      重新 round 后每个元素最大误差 0.5·scale ≈ 0.036，4096² 元素上累积的
+      Frobenius 误差上界 ≈ sqrt(16.8M)·0.036 ≈ 147（相对权重量级 ~1 是灾难性的）。
+      所以 QLoRA 生态（PEFT/ bitsandbytes）提供的是 merge_and_unload 到 FP16 基座，
+      而不是 merge 回 4-bit。
+
+  - question: "LoRA 为什么把 lora_B 初始化为 0 而 lora_A 随机初始化？scaling 为什么定义成 alpha/r 而不是直接用 alpha？"
+    answer: |
+      两个都服务于"不破坏预训练模型 + 训练尺度可控"。
+      1) B=0 保证 step 0 时低秩增量 B A = 0，模型输出与预训练基座逐位相同，
+         SFT/RLHF 起步不会因为随机扰动导致初始 loss 爆炸；同时 A 的梯度
+         ``∂L/∂A = ∂L/∂(BA) · B`` 在 B=0 时严格为 0，第一步 A 不动、B 先动，
+         这等价于"先学一个秩-1 的残差方向再逐步抬升秩"，是 LoRA 收敛稳定的关键。
+         反过来若 A=0、B 随机，则 B 的梯度为 0，效果对称但工程上习惯定 B=0。
+      2) 定义 scaling = alpha/r，是为了"改 r 时不需要重调学习率"：
+         低秩矩阵乘积的谱范数量级随 sqrt(r) 增长，固定 alpha 会让 r 变大时等效步长变大；
+         把 alpha 写成 alpha = k·r 就能让有效增量幅度与 r 解耦。
+    calculation: |
+      kaiming 初始化 A ~ U(-1/sqrt(in), 1/sqrt(in))，std(A) ≈ 1/sqrt(3·in)；
+      设 B 训练一步后 std(B) = s，则 delta 的每个元素 ~ Σ_{j=1..r} B[i,j]·A[j,k]，
+      方差 = r · s² · std(A)² ⇒ std(delta) ∝ sqrt(r) · s · std(A)。
+      用 scaling = alpha/r 时 std(scaling·delta) ∝ (alpha/r)·sqrt(r) = alpha/sqrt(r)，
+      仍然随 r 略微下降；而 alpha 按 alpha = 2r 设置（r=8→16, r=64→128）时
+      alpha/sqrt(r) = 2·sqrt(r)，配合 AdamW 的自适应步长即可保持有效更新量级稳定。
+      具体对照：r=8、alpha=16 → scaling=2.0；r=64 若仍用 alpha=16 → scaling=0.25，
+      有效增量幅度比 r=8 时小 8 倍，必须把 alpha 提到 128 才能回到同一量级。
+
+mock_fit: ["T2", "T1"]
+tags: ["lora", "peft", "merge", "parameter-efficient", "inference", "idempotent"]

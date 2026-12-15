@@ -1,0 +1,132 @@
+id: T4-01
+track: T4
+slug: triton_masked_vector_silu_mul
+title: "Triton 破冰：带边界掩码的融合 SwiGLU 激活乘法 Kernel"
+difficulty: Easy
+time_limit_min: 20
+requires_grad: false
+requires_cuda: true
+
+signature: "def triton_swiglu_mul(gate: torch.Tensor, up: torch.Tensor) -> torch.Tensor"
+
+banned_calls:
+  - F.silu
+
+core_formula: |
+  out[i] = SiLU(gate[i]) * up[i]
+         = gate[i] * sigmoid(gate[i]) * up[i],  sigmoid(x) = 1 / (1 + exp(-x))
+
+  所有元素级运算在寄存器内以 float32 完成，写回时再 cast 回输入 dtype
+  （fp16 / bf16 / fp32）。
+
+  Kernel 索引语义（一维展平 + lane 级掩码）：
+      pid     = program_id(0)
+      offsets = pid * BLOCK_SIZE + arange(0, BLOCK_SIZE)      # BLOCK_SIZE = 1024
+      mask    = offsets < N                                   # N = gate.numel()
+      grid    = triton.cdiv(N, BLOCK_SIZE)                    # 向上取整
+      tl.load(gate_ptr + offsets, mask=mask, other=0.0)
+      tl.store(out_ptr + offsets, value, mask=mask)
+
+  正确性的两个铁律：
+  1) grid 必须是 cdiv，否则尾部不足一个 BLOCK 的元素永远不会被调度；
+  2) load / store 都必须带 lane 级 mask，否则尾部越界读写显存。
+
+io_contract:
+  inputs:
+    - name: gate
+      shape: "[B, S, D] 或任意形状（kernel 按 numel 展平处理）"
+      dtype: "float32 / float16 / bfloat16"
+      note: "必须支持非连续（transpose / 步长切片视图）输入；元素总数可为质数 100003"
+    - name: up
+      shape: "与 gate 完全一致"
+      dtype: "与 gate 一致"
+      note: "两路激活逐元素对齐相乘，不允许广播"
+  outputs:
+    - name: out
+      shape: "与 gate 完全一致"
+      dtype: "与 gate / up 严格一致（不得返回 float32）"
+      note: "数值 = silu(gate) * up；越界尾部元素不得被写入"
+
+roofline: |
+  元素级算子，每个元素约 6 FLOP（sigmoid ≈ exp + add + rcp ≈ 4，SiLU/乘 ≈ 2），
+  访存 = 读 gate + 读 up + 写 out = 6 bytes（FP16）。
+  算术强度 ≈ 1 FLOP/byte，远低于 H100 的 ~80 FLOP/byte 拐点 → 纯 Memory-bound。
+
+  具体数字（B*S*D = 8192 x 4096 = 33.55M 元素，FP16，单张量 67.1 MB）：
+    - 融合 Triton kernel：读 67.1 + 67.1，写 67.1 → 201.3 MB 流量
+      在 3.35 TB/s 的 H100 上理论下限 ≈ 60 μs；
+    - 原生 PyTorch `F.silu(gate)` + `* up` 两个 kernel：
+        kernel1（silu）：读 67.1 + 写中间张量 67.1
+        kernel2（mul） ：读中间张量 67.1 + 读 up 67.1 + 写 out 67.1
+      → 335.5 MB，比融合版多 67% HBM 流量，并且额外占用 67.1 MB 显存；
+    - 另外还省掉一次 kernel launch（~5 μs 级）与中间张量的 alloc/free。
+
+edge_cases:
+  - "元素总数 N 为质数（如 100003），无法被 BLOCK_SIZE=1024 整除：grid 必须 triton.cdiv，load/store 必须 lane 级 mask"
+  - "BF16 输入下在寄存器内转为 tl.float32 计算 sigmoid 避免精度损失再写回"
+  - "非连续输入张量（transpose / 步长切片视图）必须能正确展平计算"
+  - "n % BLOCK_SIZE == 0 的常规对齐形状必须严格正确（此时 cdiv 与整除结果相同）"
+  - "全 0 输入：输出必须全 0（silu(0)=0.5，0 * 0.5 * 0 = 0）"
+  - "输出 shape / dtype 必须与输入严格一致，且结果中不得出现 NaN / Inf"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "尾部 lane 级掩码失效：最后不足一块的元素从未被写回"
+    root_cause: |
+      kernel 在 store 处没有使用 lane 级的 `mask = offsets < n_elements`，
+      而是用整块对齐后的长度 `(n_elements // BLOCK_SIZE) * BLOCK_SIZE` 作为掩码上界。
+      元素总数能被 BLOCK_SIZE 整除时（如 2048）两者完全等价，常规用例全对；
+      但当 N=100003 时，最后一块只有 675 个有效元素，剩余 349 个有效 lane 的 store
+      全部被误掩掉，输出的尾巴保持 `torch.zeros_like` 的初始值。
+      整个过程不抛任何异常，属于纯数据静默错误。
+    symptom: "非 2 次幂元素总数时，输出尾部一段恒为 0，与参考结果相差整个尾部块"
+    detection: "Gate 3 的 prime 用例（N=100003）前向数值不匹配 → NUMERICAL_FAIL"
+  - variant: 2
+    file: buggy_2.py
+    title: "Grid 用整除而非向上取整：尾部元素根本没有被调度"
+    root_cause: |
+      host 侧用 `n // BLOCK_SIZE` 计算 program 数量，而不是 `triton.cdiv(n, BLOCK_SIZE)`。
+      N=2048 等对齐形状下两者相同，所以常规用例完全通过；但 N=100003 时只启动了 97 个
+      block（覆盖 99328 个元素），最后 675 个元素所在的 block 从未被调度，
+      输出对应位置保持 `torch.zeros_like` 的初值。
+    symptom: "非整块元素总数的输入，输出尾部一段从未被计算，静默返回 0"
+    detection: "Gate 3 的 prime 用例（N=100003）前向数值不匹配 → NUMERICAL_FAIL"
+
+defense_qa:
+  - question: "原生 PyTorch 执行 `F.silu(gate) * up` 需要启动几个 CUDA Kernel、往返读写几次 HBM？用 Triton 融合成一个 Kernel 省下了多少显存带宽？"
+    answer: |
+      原生写法是两次 elementwise kernel：`
+      1) tmp = silu(gate)：读 gate，写 tmp；
+      2) out = tmp * up：读 tmp、读 up，写 out。
+      合计 2 次 kernel launch、2 次读 + 1 次写 + 1 次中间张量写 + 1 次中间张量读。
+      融合后 1 次 launch，只需要读 gate、读 up、写 out 三次 HBM 访问，
+      中间结果（silu 的输出）只存在于寄存器和 L1/L2，不落 HBM。
+      对纯 Memory-bound 的 elementwise 算子，这就是接近上限的优化：
+      HBM 流量下降即耗时下降。
+    calculation: |
+      设 B*S*D = 33.55M 元素，FP16（2 bytes/element）：
+        原生：rad=67.1 MB，write tmp=67.1，read tmp=67.1，read up=67.1，write out=67.1
+              → 335.5 MB；
+        融合：67.1 + 67.1 + 67.1 = 201.3 MB；
+        节省 134.2 MB（约 40%），H100（3.35 TB/s）上 ≈ 0.040 ms/次；
+        再加一次 kernel launch（≈5 μs）与 67.1 MB 中间张量的显存占用。
+        整个 SwiGLU FFN 里这个模式会重复出现，单层单次前向即可省下这份带宽。
+  - question: "BF16/FP16 输入下为什么要把 gate/up 先在寄存器里转成 float32 算 sigmoid？对性能和精度分别有什么影响？"
+    answer: |
+      FP16 的指数范围只有 ±65504，bf16 尾数只有 8 bit（含隐含位），两者都不适合
+      直接做 `exp` 与除法：exp(-x) 在 fp16 里对 |x|>11 就已经下溢/上溢边界模糊，
+      bf16 直接算 sigmoid 的舍入误差可达 2^-8 ≈ 0.4%，再乘上 up 会放大到激活量级。
+      标准做法是 load 后立刻 `.to(tl.float32)`，sigmoid / 乘法都在 fp32 寄存器里做，
+      `tl.store` 时再隐式 cast 回输出 dtype。Sigmoid 这类 SFU 指令本身就按 fp32 吞吐，
+      所以这个 cast 几乎不带来额外成本（寄存器压力略增），精度却从 ~0.4% 提升到 ~1e-7。
+    calculation: |
+      bf16 有效尾数 8 bit → 单次舍入相对误差 ≤ 2^-9 ≈ 1.95e-3；
+      x=1.0 时 sigmoid(1)=0.7311，bf16 输入 x 的表示误差 2^-9 会带来
+      dsigmoid/dx = sigmoid(x)(1-sigmoid(x)) = 0.1966 → 输出绝对误差 ≈ 0.1966*2e-3 ≈ 3.9e-4，
+      相对误差 ≈ 5.3e-4；再乘 up（同量级）后误差仍在 1e-3 量级。
+      若 up/gate 是 4096 维、每层都做一次，这种偏差会持续累积；
+      而 fp32 中间量把单次相对误差压到 1e-7 量级，代价只是 1 次 cvt 指令。
+
+mock_fit: ["T1", "T2"]
+tags: ["triton", "elementwise", "mask", "memory-bound", "activation"]

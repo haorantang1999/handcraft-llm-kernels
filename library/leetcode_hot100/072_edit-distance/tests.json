@@ -1,0 +1,61 @@
+{
+  "core": [
+    {
+      "args": [
+        "horse",
+        "ros"
+      ],
+      "expected": 3
+    },
+    {
+      "args": [
+        "intention",
+        "execution"
+      ],
+      "expected": 5
+    },
+    {
+      "args": [
+        "a",
+        "b"
+      ],
+      "expected": 1
+    },
+    {
+      "args": [
+        "a",
+        ""
+      ],
+      "expected": 1
+    },
+    {
+      "args": [
+        "",
+        ""
+      ],
+      "expected": 0
+    }
+  ],
+  "acm": [
+    {
+      "input": "horse\nros\n",
+      "output": "3\n"
+    },
+    {
+      "input": "intention\nexecution\n",
+      "output": "5\n"
+    },
+    {
+      "input": "a\nb\n",
+      "output": "1\n"
+    },
+    {
+      "input": "a\n\n",
+      "output": "1\n"
+    },
+    {
+      "input": "\n\n",
+      "output": "0\n"
+    }
+  ]
+}

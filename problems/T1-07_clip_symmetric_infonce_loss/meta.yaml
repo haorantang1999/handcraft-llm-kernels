@@ -1,0 +1,169 @@
+id: T1-07
+track: T1
+slug: clip_symmetric_infonce_loss
+title: "带可学习温度系数截断的对称 CLIP InfoNCE 对比学习 Loss"
+difficulty: Easy
+time_limit_min: 20
+requires_grad: true
+requires_cuda: false
+
+signature: "def clip_infonce_loss(image_embeds: torch.Tensor, text_embeds: torch.Tensor, logit_scale: torch.Tensor) -> torch.Tensor"
+
+banned_calls: []
+
+core_formula: |
+  # 1) L2 归一化（eps 防零向量 0/0）
+  z_i = image_embeds[i] / max(||image_embeds[i]||_2, 1e-12)
+  z_t = text_embeds[j]  / max(||text_embeds[j]||_2,  1e-12)
+
+  # 2) log 空间温度参数 -> exp -> 上限截断
+  scale = min( exp(logit_scale), 100.0 )        # CLIP 官方实现同款 clamp
+
+  # 3) [B, B] 余弦相似度 logits（对角线为正样本对）
+  logits[i, j] = scale · (z_i · z_tⱼ)
+
+  # 4) 对称双向交叉熵（缺一不可）
+  L_i2t = -mean_i[ log softmax(logits[i, :])[i] ]
+  L_t2i = -mean_i[ log softmax(logits[:, i])[i] ]
+  loss  = 0.5 · (L_i2t + L_t2i)
+
+io_contract:
+  inputs:
+    - name: image_embeds
+      shape: "[B, D]"
+      dtype: "float32 / float16 / bfloat16"
+      note: "未归一化或已归一化都必须正确处理；B 为 global/local batch 大小"
+    - name: text_embeds
+      shape: "[B, D]，与 image_embeds 严格同形状，第 i 对互为正样本"
+      dtype: "与 image_embeds 一致"
+      note: "必须支持非连续（transpose 后）张量"
+    - name: logit_scale
+      shape: "0 维 tensor（或 [1]）"
+      dtype: "float32"
+      note: "log 空间可学习温度；前向 exp 后必须 clamp(max=100.0)"
+  outputs:
+    - name: loss
+      shape: "0 维标量"
+      dtype: "float32"
+      note: "对称 InfoNCE 平均值，必须非负且有限"
+
+roofline: |
+  InfoNCE 的开销几乎全部集中在 [B, B] 的相似度矩阵上，B 是**全局** batch size。
+  以单卡 local B=1024、D=1024、FP32 为例：
+    logits 矩阵 = B² = 1.05M 个元素 = 4.19MB（fp16 只要 2.1MB）
+    主 matmul FLOPs = 2·B²·D = 2·1024²·1024 ≈ 2.15 GFLOP
+    softmax / logsumexp：约 5·B² 次 elementwise ≈ 5.2 MFLOP（可忽略 FLOPs，但访存两遍 B²）
+    归一化：2·B·D ≈ 2.1 MFLOP
+  算术强度 ≈ 2.15e9 / (4.19e6×约 3~4 次读写 + 权重读出) ≈ 100+ FLOP/byte，
+  在 A100 上属于 Compute-bound —— 但真正的瓶颈是 **B² 矩阵的显存与反向传播**：
+  反向需要保留 softmax 概率矩阵（再一份 B²），即 forward 4.19MB + 反向 4.19MB。
+  当 global batch 拉到 32768（大规模 CLIP 训练的常见配置）、FP16 时：
+    B² = 1.07e9 元素，单份 2.15GB，训练时 logits + softmax 概率 ≈ 4.3GB，
+    fp32 计算则 ≈ 8.6GB —— 对比损失本身就把一张 A100 80GB 的显存吃掉 10% 以上，
+    这也是 SigLIP 用成对 Sigmoid Loss 替代 Softmax 的直接动机（见 defense_qa）。
+  归一化与 clamp 的代价可忽略（O(B·D)），但它们决定训练的数值稳定性。
+
+edge_cases:
+  - "未归一化输入特征需先做 L2 归一化（加 eps 防零向量 NaN）"
+  - "logit_scale 为 log 空间参数，exp 后上限必须 clamp 到 100.0"
+  - "图文双向交叉熵取平均（i2t 与 t2i 都要算，缺失任一方向都会静默错误）"
+  - "全 0 / 部分零向量特征不得产生 NaN/Inf"
+  - "非连续（transpose 后）输入张量必须支持"
+  - "requires_grad：loss 对两路特征与 logit_scale 都有有限梯度"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "忘记对两路特征做 L2 归一化：特征模长悄悄参与内积"
+    root_cause: |
+      直接把 image_embeds / text_embeds 拿去做点积（logits = scale · img @ txtᵀ），
+      漏掉了 x / ||x|| 的 L2 归一化。logits 量级 = 温度 × 两路特征模长乘积，
+      特征模长每放大 10 倍 logits 就放大 100 倍：softmax 立刻饱和成 one-hot，
+      交叉熵趋近 0、梯度消失，训练 loss 曲线“漂亮地”降到 0 但模型毫无效果。
+      该缺陷只在输入未归一化时暴露：若上游 encoder 输出恰好已是单位模长
+      （本题 normal 用例直接喂入单位特征），前向与参考实现逐位接近一致，
+      连梯度都几乎一样 —— 完全静默。
+    symptom: "已归一化特征下与参考实现一致；未归一化特征下 logits 暴涨、loss 塌缩到 ~0，但 shape/dtype/有限性全部合法"
+    detection: "Gate 3 的 prime_shape 用例（未归一化共享特征 B=3,D=13）前向数值超差 → NUMERICAL_FAIL；pytest 的 test_normalization_makes_loss_scale_invariant 也直接检验该性质"
+  - variant: 2
+    file: buggy_2.py
+    title: "只算 Image-to-Text 单向交叉熵，漏掉 Text-to-Image 对称项"
+    root_cause: |
+      归一化、eps、exp+clamp 全部正确，唯一缺陷是最终 loss 只返回
+      -mean(log softmax(logits) 的对角线)，漏掉了转置方向
+      -mean(log softmax(logitsᵀ) 的对角线)。当相似度矩阵恰好对称时
+      （两路 encoder 输出共享同一组特征，例如本题 normal/prime 用例），
+      CE(logits) 与 CE(logitsᵀ) 严格相等，单向项与双向均值在数学与浮点上
+      完全相同 —— 前向、梯度、所有用例全部通过，完全静默。
+      更隐蔽的是：对称相似度矩阵下**前向逐位一致**，但单向损失对 logits 的梯度是
+      (P - Y)/B，对称双向平均是 (P + Pᵀ - 2Y)/(2B) —— 两者数学上不同，因此
+      Gate 3 的梯度比对会先于前向数值把缺陷抓出来（正向完全静默、反向露馅）。
+      只有两路特征不同（相似度矩阵不对称）时，缺失反向项才会让 loss 数值也错误：
+      模型只被鼓励“图像去匹配文本”，缺少“文本去匹配图像”的对称约束，
+      检索召回率在推理时塌陷而训练 loss 曲线看不出异常。
+    symptom: "对称相似度矩阵下前向与参考实现逐位一致（normal/prime 用例完全通过）；但反向梯度与对称双向平均不一致，且两路特征不同时 loss 数值本身也会错"
+    detection: "Gate 3 的 prime_shape 用例（requires_grad=True，图文共享特征 -> 对称相似度矩阵）：前向逐位一致，但 Gate 3 反向梯度比对判 GRAD_FAIL；pytest 的 test_loss_is_symmetric_under_modality_swap 也在性质层面拦截"
+
+defense_qa:
+  - question: "SigLIP 将 CLIP 的 InfoNCE Softmax Loss 替换成了成对 Sigmoid Loss，在大规模多卡分布式对比学习训练中解决了什么通信与显存痛点？"
+    answer: |
+      CLIP 的 softmax 需要**全局**归一化：每一行 logits 的分母要对该卡上所有
+      正负样本求和，因此必须先 all_gather 所有卡的 embedding 拼出完整的 B×B
+      矩阵，再对整行做 softmax —— 这带来两个问题：
+      (1) 显存：B_global² 的 logits（以及反向要保留的 softmax 概率）与全局
+          batch 的平方成正比，单卡显存很快被吃满；
+      (2) 通信/同步：每个 step 都要 all_gather embedding 并等所有卡到齐才能
+          做归一化，通信量与 batch 线性相关，且形成全局同步 barrier。
+      SigLIP 的成对 sigmoid 是对每个 (i, j) 对独立做二分类，不需要行归一化，
+      因此可以对 logits 按 chunk 计算、逐块反传（不需要同时驻留完整 B×B），
+      也不需要在 softmax 意义下做跨卡全局归一 —— 只需交换 embedding 分片即可，
+      显存从 O(B²) 降到 O(chunk·B)，同步开销也显著下降。
+    calculation: |
+      global batch B=32768、D=1024、FP16：
+        CLIP：embedding all-gather 后每卡持有 [32768,1024] fp16 ≈ 67.1MB；
+              logits [32768,32768] fp16 = 1.07e9×2B ≈ 2.15GB，
+              反向保留 softmax 概率再 +2.15GB → 对比损失部分峰值 ≈ 4.3GB/卡。
+        SigLIP：按 chunk=1024 分块，单块 logits = 1024×32768 ≈ 3.36e7 元素
+              ≈ 67MB（fp16），峰值降低 2.15GB/67MB ≈ 32 倍；
+              且每卡只需与其它卡交换 67.1MB 级别的 embedding 分片，
+              省掉了“先拼完全局 B×B、再做全局 softmax”的同步 barrier。
+  - question: "CLIP 的 logit_scale 为什么要作为可学习参数、为什么存 log 空间、为什么还要 clamp 上限？"
+    answer: |
+      温度 τ 与 scale = 1/τ 之间是倒数关系，直接学 τ 时梯度尺度随 τ² 剧烈变化、
+      对学习率极其敏感；存 log 空间（logit_scale = log(1/τ)）后参数更新等价于
+      对温度做乘性缩放，梯度尺度稳定，且天然保证 scale > 0（不需要约束优化）。
+      前向 exp 后再 clamp(max=100)（对应 τ ≥ 0.01）有两个作用：
+      (1) 数值保护：logit_scale 很大时 fp32 的 exp 会直接上溢成 inf，logits
+          变成 inf/NaN；clamp 放在 exp 之后可以兜住上溢（clamp(inf)=100）；
+      (2) 训练稳定：scale 过大会让 softmax 饱和成 argmax 造成梯度消失，clamp
+          给温度设了下界（τ_min=0.01），避免训练早期温度塌陷。
+    calculation: |
+      CLIP 官方实现：logit_scale 初始化为 log(1/0.07) = 2.6593（τ=0.07, scale=14.28），
+      训练早期 scale 快速上升、温度下降，最终常落在 τ≈0.01 附近。
+      上界：clamp 100 -> τ_min = 0.01。
+      除上界保护外，exp 的 fp32 上溢点 ≈ e^88.7 ≈ 3.4e38：
+        logit_scale = 90 -> exp(90) = +inf -> logits = inf，softmax 出 NaN；
+        先 clamp 再参与运算则 max(100) 恒有限，整条链路安全。
+      梯度视角：dL/d(logit_scale) = scale · dL/d(scale)，一旦 softmax 饱和成
+      one-hot，dL/d(scale) → 0，温度参数再也学不回来 —— 这正是必须设下界的原因。
+  - question: "为什么 InfoNCE 必须做对称双向平均？只算 Image-to-Text 单向会怎样？"
+    answer: |
+      对比学习要同时对齐两个模态的表示空间。单向 i2t 的交叉熵只对“每个图像
+      在图库里找到自己的文本”负责，其梯度主要作用在 image 侧（Logits 的行方向）；
+      text encoder 只能通过 K 矩阵间接拿到一半尺度的梯度，两个塔的学习速率失衡，
+      当 batch 很大、图像/文本编码器容量不对称时尤其明显，最终 text→image 的
+      检索（R@1）会明显弱于 image→text。对称平均让两个方向各贡献 0.5 权重，
+      图像与文本 encoder 收到对称的梯度尺度，两个检索方向指标接近，这也是
+      CLIP 论文与 OpenCLIP 的默认实现。
+    calculation: |
+      对 [B, B] logits 记 P = softmax(logits)（行归一化）、Y = I（对角正样本）。
+      单向 i2t 的梯度：dL_i2t/dlogits = (P - Y)/B。
+      对称平均后：dL/dlogits = 0.5·[(P - Y) + (Pᵀ - Y)/B 方向] = (P + Pᵀ - 2Y)/(2B)。
+      可以核对每条正样本对 (i,i) 上的梯度尺度：单向时 image 侧拿到 1 份、
+      text 侧只经转置路径拿到 1 份（且只作用在 K 上），对称后两侧各拿到 1 份
+      且方向完全等价 —— 梯度范数之比从 (image : text) = (1 : ~0.5) 变成 (1 : 1)。
+      工程实测（OpenCLIP 消融）：只保留单向 i2t 时 text→image R@1 通常掉 2~4 个点，
+      而 image→text R@1 基本不变，正好对应上面的梯度不对称分析。
+
+mock_fit: ["T1", "T2"]
+tags: ["clip", "infonce", "contrastive-learning", "temperature", "l2-normalize", "symmetric-loss"]

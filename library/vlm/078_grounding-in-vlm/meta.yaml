@@ -1,0 +1,24 @@
+id: VLM078
+slug: grounding-in-vlm
+title: 请解释Grounding在 VLM 领域中的含义。我们如何评估一个 VLM 是否能将文本描述准确地对应到图片中的特定区域？
+category: 综合面试
+section: §2 VLM 八股
+difficulty: Medium
+tags: [Grounding, IoU, RefCOCO, 指代定位]
+source:
+  repo: QiZishi/Autumn-Recruitment-Tutorials-for-LLM
+  path: tutorials/extra_doc/LLM & VLM & Agent 面试问题总结.md
+  license: MIT
+  commit: 8583d1f8fee9e5cd7403faee9e58ee21f163b62c
+  url: https://github.com/QiZishi/Autumn-Recruitment-Tutorials-for-LLM/blob/main/tutorials/extra_doc/LLM%20%26%20VLM%20%26%20Agent%20%E9%9D%A2%E8%AF%95%E9%97%AE%E9%A2%98%E6%80%BB%E7%BB%93.md
+key_points:
+  - Grounding（定位/指代）指把语言中的特定概念或短语与图像中的特定像素区域建立准确对应——不仅知道图里「有什么」，还要知道「在哪里」
+  - 评估需要带位置标注的数据集（如 RefCOCO、Visual Genome）
+  - 指代短语定位：给定图像与描述某物体的短语，输出边界框；用预测框与 GT 框的 IoU 评估，设阈值（如 0.5 或 0.75），超过即正确，算 Accuracy@IoU>threshold
+  - 视觉 Grounding 对话：生成引用物体文本时同时输出位置，评估更复杂（Shikra、GPT4-ROI 等新基准在探索）；注意力图可视化是定性分析，不是定量指标
+follow_ups:
+  - question: 指代短语定位任务怎么判定预测正确？
+    answer: 把模型预测的边界框与人工标注的真实框计算 IoU（交并比）；设定一个阈值（如 0.5 或 0.75），IoU 超过阈值就认为定位正确，最后统计 Accuracy@IoU>threshold 作为指标。
+  - question: 注意力图可视化为什么只能算定性分析？
+    answer: 它没有统一的定量阈值或指标，只能直观展示生成与某物体相关的词时注意力是否集中在对应区域；正式评估仍需带位置标注的数据集，用 IoU、准确率或人工判断来度量。
+related_items: [T1-05, T1-06]

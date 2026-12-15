@@ -1,0 +1,24 @@
+id: VLM076
+slug: visual-instruction-tuning
+title: 什么是视觉指令微调？为什么说它是让 VLM 具备良好对话和指令遵循能力的关键步骤？
+category: 综合面试
+section: §2 VLM 八股
+difficulty: Medium
+tags: [视觉指令微调, 指令数据, 泛化, 对话]
+source:
+  repo: QiZishi/Autumn-Recruitment-Tutorials-for-LLM
+  path: tutorials/extra_doc/LLM & VLM & Agent 面试问题总结.md
+  license: MIT
+  commit: 8583d1f8fee9e5cd7403faee9e58ee21f163b62c
+  url: https://github.com/QiZishi/Autumn-Recruitment-Tutorials-for-LLM/blob/main/tutorials/extra_doc/LLM%20%26%20VLM%20%26%20Agent%20%E9%9D%A2%E8%AF%95%E9%97%AE%E9%A2%98%E6%80%BB%E7%BB%93.md
+key_points:
+  - 视觉指令微调（VIT）用大量「指令-响应」对微调预训练 VLM；数据格式比 VQA、图像描述更自由多样，模拟人类与助手的交互
+  - 每条数据含三部分：视觉输入（图像/视频）、自然语言指令、理想响应
+  - 关键性一：泛化到未知任务——理解 describe、compare、explain why 等各种指令意图，不再死板回答 what is this
+  - 关键性二：激发 LLM 潜力，把常识推理、代码生成、创意写作等能力与视觉输入结合；关键性三：对齐人类交互模式，从「可用」到「好用」
+follow_ups:
+  - question: 视觉指令微调的数据形式与传统 VQA/图像描述训练有什么不同？
+    answer: 传统 VQA 或描述模型的训练任务固定，模型只会回答被训练过的特定问题；指令微调数据是「视觉输入 + 自由自然语言指令 + 理想响应」三元组，指令形式多样，模拟人类与智能助手的交互方式。
+  - question: 为什么说视觉指令微调是连接基础能力与应用能力的桥梁？
+    answer: 对齐预训练只教会 VLM 把视觉信息「翻译」给 LLM；指令微调才真正教会 LLM 如何使用这些视觉信息完成推理、遵循复杂指令、进行多轮对话，把 LLM 固有强项与视觉输入结合，从可用走向好用。
+related_items: [T2-01, T2-02]

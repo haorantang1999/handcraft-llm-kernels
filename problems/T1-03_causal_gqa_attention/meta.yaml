@@ -1,0 +1,162 @@
+id: T1-03
+track: T1
+slug: causal_gqa_attention
+title: 带 Causal Mask 的 Grouped-Query Attention (GQA)
+difficulty: Medium
+time_limit_min: 25
+requires_grad: true
+requires_cuda: false
+
+signature: "class CausalGQA(nn.Module): __init__(self, hidden_size: int, num_q_heads: int, num_kv_heads: int, bias: bool = False); forward(self, x: torch.Tensor, attention_mask: Optional[torch.Tensor] = None) -> torch.Tensor"
+
+banned_calls:
+  - F.scaled_dot_product_attention
+  - nn.MultiheadAttention
+  - torch.nn.functional.scaled_dot_product_attention
+  - torch.nn.MultiheadAttention
+  - F.multi_head_attention_forward
+
+core_formula: |
+  head_dim = hidden_size / H_q
+  q = x @ W_q^T   -> [B, H_q,  S, head_dim]
+  k = x @ W_k^T   -> [B, H_kv, S, head_dim]
+  v = x @ W_v^T   -> [B, H_kv, S, head_dim]
+  # KV 头扩展（GQA）：第 h 个 Q 头使用第 h // group 个 KV 头，group = H_q / H_kv
+  k_rep = repeat_interleave(k, group, dim=1)   # [B, H_q, S, head_dim]
+  v_rep = repeat_interleave(v, group, dim=1)
+  scores = q @ k_rep^T / sqrt(head_dim)        # [B, H_q, S, S]
+  # 先 mask 后 softmax：被 mask 的位置填 -inf（不能 softmax 之后乘 0）
+  scores = scores.masked_fill(~causal_mask, -inf)          # 上三角（不含对角线）
+  scores = scores.masked_fill(~padding_mask[:, None, None, :], -inf)
+  attn   = softmax(scores, dim=-1)
+  out    = (attn @ v_rep).transpose(1, 2).contiguous().view(B, S, D) @ W_o^T
+
+io_contract:
+  inputs:
+    - name: x
+      shape: "[B, S, D]，D = hidden_size = H_q * head_dim"
+      dtype: "float32（本题测试用例为 FP32；实现应按输入 dtype 返回）"
+      note: "必须支持非连续（transpose 后）张量；S=1 的单步 Decode 也必须正确"
+    - name: attention_mask
+      shape: "Optional[Tensor]，[B, S]"
+      dtype: "bool（True=有效 token）或浮点/整型（非 0=有效）"
+      note: "None 表示全有效；padding 位置作为 key 必须被 -inf 屏蔽"
+  outputs:
+    - name: y
+      shape: "[B, S, D]"
+      dtype: "与 x.dtype 严格一致"
+
+roofline: |
+  设 S 为序列长度、H_q 为 Q 头数、d = head_dim、D = H_q·d、L 为层数。
+  单个注意力层的 FLOPs：投影 4·B·S·D²（q/k/v/o，k/v 更小但同阶），
+  注意力本体 4·B·H_q·S²·d = 4·B·S²·D。Prefill（S 大）时 S² 项主导：
+  S=4096, D=4096 时 4·B·S²·D ≈ 4·1·4096²·4096 ≈ 2.75e14 FLOP，算力受限；
+  Decode（S=1）时注意力本体趋近 0，只剩权重读取：每层要读 4·D² 个参数
+  （FP16 下 4·4096²·2 Byte ≈ 134 MB/层），算术强度 ≈ 2 FLOP/Byte，
+  是纯粹的 Memory-bound。
+  GQA 的价值在 Decode：KV Cache 从 H_q 组降到 H_kv 组，读取量线性下降。
+  以 32 层、D=4096、H_q=32、H_kv=4、FP16、S=8192 计：
+  每 token 每层 KV = 2·H_kv·d·2 Byte = 2·4·128·2 = 2048 Byte；
+  32 层 × 8192 token × 2048 Byte = 512 MiB —— 这就是 MHA 配置（H_kv=32）下
+  4 GiB KV Cache 的 1/8，也是 GQA 能撑住长上下文并发的原因。
+
+edge_cases:
+  - "H_q=8, H_kv=2 分组复制顺序严格对齐：repeat_interleave（连续 4 个 Q 头共享 1 个 KV 头）而非 tile repeat（k.repeat(1,4,1,1) 会变成 h % H_kv 配对）"
+  - "序列长度 S=1：causal mask 必须保留对角线（否则唯一位置自己被 -inf 屏蔽，softmax 出 NaN），且 softmax 单元素恒为 1"
+  - "Causal Mask 与 Padding Mask 叠加：padding 作为 key 对所有 query 都不可见，且不能用 0 填充替代 -inf"
+  - "transpose(1,2) 之后必须 .contiguous() 再 reshape 回 [B, S, D]"
+  - "缩放因子必须是 1/sqrt(head_dim)，不能写成 1/head_dim 或漏除"
+  - "非连续（transpose 后）的 [B, S, D] 输入必须支持"
+  - "requires_grad=True：梯度必须回传到输入与 q/k/v/o 四个投影权重"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "KV 头扩展用了 repeat(tile) 而非 repeat_interleave，Q/KV 配错组"
+    root_cause: |
+      forward 中对扩展后的 KV 头调用 ``k.repeat(1, group, 1, 1)``。repeat 在
+      head 维上的语义是"整块平铺"：group=4 时 Q 头序列 [0..7] 读到的 KV 头是
+      [kv0, kv1, kv0, kv1, kv0, kv1, kv0, kv1]；而 GQA 要求连续分组，
+      即第 h 个 Q 头读第 h // group 个 KV 头，repeat_interleave 给出
+      [kv0, kv0, kv0, kv0, kv1, kv1, kv1, kv1]。
+      两种写法输出 shape 完全一样、不会报错；当 H_q == H_kv（group=1）时
+      两种写法退化为同一个结果 —— 因此它只在真正的 GQA 配置下静默出错。
+    symptom: "常规 FP32 前向即可看到输出偏差；H_q==H_kv 的纯 MHA 用例却完全正确"
+    detection: "Gate 3：normal_gqa_8x2 / prime_seq37_gqa_6x2 前向数值超差 → NUMERICAL_FAIL；pytest 用 h//group 与 h%group 两套手算也能直接区分"
+  - variant: 2
+    file: buggy_2.py
+    title: "注意力分数漏乘 1/sqrt(head_dim)"
+    root_cause: |
+      分头、repeat_interleave 分组、causal/padding mask 顺序全部正确，但
+      ``scores = q @ k^T`` 没有乘 ``self.scale = head_dim ** -0.5``。
+      这让 softmax 的温度随 head_dim 变化：head_dim=8 时 logits 被放大
+      sqrt(8)≈2.83 倍，注意力分布变得过尖，输出与参考实现静默偏离；
+      S=1 时 softmax 只有一个元素恒为 1，因此单步 Decode 完全正确。
+    symptom: "S>1 时输出偏差（序列越长/head_dim 越大越明显）；S=1 Decode 逐位正确"
+    detection: "Gate 3：normal_gqa_8x2 / noncontiguous_view 前向数值超差 → NUMERICAL_FAIL；S=1 用例刻意保持通过以体现静默性"
+
+defense_qa:
+  - question: "计算题：7B 模型 32 层，hidden_size=4096，H_q=32，H_kv=4，FP16 精度下上下文长度 8192 时，单个请求的 KV Cache 占用多少 MB 显存？"
+    answer: |
+      先算 head_dim：d = hidden_size / H_q = 4096 / 32 = 128。
+      KV Cache 只按 KV 头数存，每层每个 token 存 K 和 V 两份：
+      2（K+V）× H_kv × d × bytes_per_elem。
+      逐项核对：
+        head_dim d = 4096 / 32 = 128
+        每 token 每层元素数 = 2 × 4 × 128 = 1024 个（K 512 个 + V 512 个）
+        FP16 每元素 2 Byte → 每 token 每层 = 1024 × 2 = 2048 Byte = 2 KiB
+        32 层 → 每 token = 2 KiB × 32 = 64 KiB
+        8192 token → 64 KiB × 8192 = 524288 KiB = 512 MiB
+      所以单个请求的 KV Cache = 512 MiB。
+      若做 MHA（H_kv = H_q = 32），KV 头数 ×8 → 4096 MiB = 4 GiB；
+      GQA 把 KV Cache 砍到 1/8，这就是 7B 模型能在 24GB 卡上并发 8~16 路
+      8192 上下文的根本原因。
+    calculation: |
+      KV_bytes = 2 (K,V) × num_layers × H_kv × head_dim × S × bytes_per_elem
+               = 2 × 32 × 4 × 128 × 8192 × 2
+               = 2 × 32 × 4 × 128 × 8192 × 2
+               = 536,870,912 Byte = 512 MiB（二进制）/ 536.87 MB（十进制）
+      等价速算：2 × 4 × 128 × 2 = 2048 Byte/token/layer，
+               2048 × 32 layer = 65536 Byte/token = 64 KiB/token，
+               64 KiB × 8192 = 512 MiB。
+  - question: "为什么 GQA 的 KV 头扩展必须用 repeat_interleave 而不是 repeat/tile？两种写法在什么配置下会“看起来一样”？工程实现里真的要物化扩展后的 KV 吗？"
+    answer: |
+      repeat_interleave 表达的是"连续分组"：第 h 个 Q 头读取第 h // group 个
+      KV 头，group = H_q / H_kv。repeat(1, group, 1, 1) 表达的是"整块平铺"：
+      第 h 个 Q 头读取第 h % H_kv 个 KV 头。两种写法只有在 group = 1
+      （即 H_q == H_kv，纯 MHA）时才完全一致；只要 group > 1 且不同 KV 头的
+      投影不同，attention 分数和输出就不同。工程上（vLLM / SGLang / FlashAttention）
+      根本不会物化扩展后的 k/v：kernel 里直接用 kv_head_idx = h // group 去
+      gather KV block，把扩展开销从 O(H_q) 降到 O(1)，同时避免 H_q/H_kv 倍的
+      HBM 读写放大。本题为了考察语义才在参考实现里物化 repeat_interleave。
+    calculation: |
+      以 H_q=8, H_kv=2, group=4, S=8192, head_dim=128, FP16 为例：
+      物化扩展后的 k 体积 = B × H_q × S × d × 2 Byte
+                        = 1 × 8 × 8192 × 128 × 2 = 16 MiB（单层单请求）
+      而真实 KV Cache 只需 1 × 2 × 8192 × 128 × 2 = 4 MiB。
+      也就是说"为了算一次 attention 先把 KV 复制 4 份"会多花 12 MiB/层/请求 的
+      瞬时带宽；32 层就是 384 MiB 的额外 HBM 流量，在 Decode 阶段
+      （每 token 本来只需读 14 GB 权重）并不致命，但在 Prefill 高并发时会
+      直接吃满带宽。所以生产实现选择在 kernel 内索引共享 KV，而不是物化。
+  - question: "Causal mask 为什么必须在 softmax 之前用 -inf 施加？如果先 softmax 再乘 0 会发生什么？"
+    answer: |
+      正确的注意力是 softmax over j∈allowed(q) 的 exp(s_qj)/Σ exp(s_qk)；
+      把不允许的位置先置 -inf，exp(-inf)=0，分母只累计允许位置，概率严格归一。
+      若先 softmax 再乘 0：分母已经把未来位置的 exp 计入了（exp(s_future) > 0），
+      于是所有允许位置的概率被整体稀释（和 < 1），输出变成"被未来 token 污染的
+      加权和再打折"，而且反向传播时被 mask 位置仍有梯度路径，等价于训练时
+      让模型偷看未来一点点 —— 这就是常见但极其隐蔽的"causal leakage"。
+      另外注意退化 S=1 时要用 tril(diagonal=0)：若误用 triu(diagonal=0)，
+      唯一的位置把自己也 mask 掉，整行全 -inf → softmax 分母 0 → NaN。
+    calculation: |
+      设某 query 的 logits 对 4 个 key 为 [2.0, 1.0, 1.0, 1.0]，只允许前 2 个：
+      正确做法（先 mask）：分母 = e^2 + e^1 = 7.389 + 2.718 = 10.107，
+        p = [0.731, 0.269, 0, 0]，和为 1.000。
+      错误做法（先 softmax 再乘 0）：分母 = e^2 + 3·e^1 = 15.543，
+        p = [0.475, 0.175, 0.175, 0.175]，乘 0 后 = [0.475, 0.175, 0, 0]，
+        和为 0.650 ≠ 1 —— 允许位置的输出被静默缩小了 35%。
+      在 32 层堆叠后这种缩放会指数级累积，训练 loss 看似正常下降，
+      推理质量却明显掉点。
+
+mock_fit: ["T1", "T2"]
+tags: ["attention", "gqa", "causal-mask", "kv-cache", "grouped-query-attention"]

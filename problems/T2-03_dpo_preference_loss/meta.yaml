@@ -1,0 +1,160 @@
+id: T2-03
+track: T2
+slug: dpo_preference_loss
+title: Direct Preference Optimization (DPO) 偏好对齐 Loss 与隐式奖励计算
+difficulty: Medium
+time_limit_min: 25
+requires_grad: true
+requires_cuda: false
+
+signature: "def compute_dpo_loss(policy_chosen_logps: torch.Tensor, policy_rejected_logps: torch.Tensor, ref_chosen_logps: torch.Tensor, ref_rejected_logps: torch.Tensor, beta: float = 0.1) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]"
+
+banned_calls:
+  - trl
+
+core_formula: |
+  # DPO 的隐式奖励：r(x, y) = beta · ( log pi_theta(y|x) - log pi_ref(y|x) )
+  chosen_log_ratio   = policy_chosen_logps   - ref_chosen_logps     # 必须是 policy - ref !
+  rejected_log_ratio = policy_rejected_logps - ref_rejected_logps
+
+  chosen_reward   = beta · chosen_log_ratio
+  rejected_reward = beta · rejected_log_ratio
+
+  # 成对 Bradley-Terry 偏好似然 + 数值稳定 -logsigmoid
+  margin = chosen_log_ratio - rejected_log_ratio
+  loss   = mean( -logsigmoid( beta · margin ) )        # = mean( softplus( -beta·margin ) )
+
+  # 数值稳定恒等式（禁止手写 -log(sigmoid(x))）：
+  -logsigmoid(x) = log(1 + exp(-x)) = softplus(-x)
+      当 x -> -inf 时  -logsigmoid(x) ≈ -x  →  线性增长且有限
+      手写 -log(sigmoid(x)) 时 sigmoid(x) 会下溢为 0，log(0) = -Inf
+
+  # 关键语义
+  1. ref_logps 必须 detach()：参考模型是冻结锚点，不能把梯度回传给它
+  2. 方向是 policy - ref；写反（ref - policy）会让模型朝"劣化回答"优化
+  3. loss 在 margin = 0 时恒等于 ln 2 ≈ 0.6931（随机初始化 DPO 的起点）
+
+io_contract:
+  inputs:
+    - name: policy_chosen_logps
+      shape: "[N] 或 [B, ...]（四个输入 shape 必须一致）"
+      dtype: "float32（低精度内部提升）"
+      note: "策略模型对 chosen 回答的序列对数概率（sum of logprobs）"
+    - name: policy_rejected_logps
+      shape: "同 policy_chosen_logps"
+      dtype: "float32"
+      note: "策略模型对 rejected 回答的序列对数概率"
+    - name: ref_chosen_logps
+      shape: "同 policy_chosen_logps"
+      dtype: "float32"
+      note: "冻结参考模型对 chosen 回答的对数概率，必须 detach"
+    - name: ref_rejected_logps
+      shape: "同 policy_chosen_logps"
+      dtype: "float32"
+      note: "冻结参考模型对 rejected 回答的对数概率，必须 detach"
+    - name: beta
+      shape: "Python float（默认 0.1）"
+      dtype: "float"
+      note: "KL 约束强度，控制允许偏离参考模型的程度"
+  outputs:
+    - name: loss
+      shape: "标量 0-dim Tensor ()"
+      dtype: "float32"
+      note: "成对偏好 loss 的 batch 平均；margin=0 时为 ln 2"
+    - name: chosen_rewards
+      shape: "与输入 logps 完全一致"
+      dtype: "float32"
+      note: "beta · (policy_chosen - ref_chosen)，保留对 policy 的梯度"
+    - name: rejected_rewards
+      shape: "与输入 logps 完全一致"
+      dtype: "float32"
+      note: "beta · (policy_rejected - ref_rejected)，保留对 policy 的梯度"
+
+roofline: |
+  DPO 本身是"标量级"损失：给定已经算好的 4 个 logps 向量，前向 FLOPs 只有
+  O(4N) 的减法/乘法/指数，N 是 batch 内的偏好对数（通常 32~256），
+  完全没有矩阵乘 —— 计算时间是微秒级，可以忽略。
+  真正的成本在 logps 的获取：每条回答需要一次完整前向（策略模型 + 参考模型各一次，
+  即一次 forward 做两次计算），成本 = 2 × (S · 2 · P) FLOPs，P 为模型参数量。
+  以 7B 模型、chosen/rejected 平均 S=512 token、batch=64 对为例：
+  FLOPs ≈ 2(model) · 2(w&l) · 64 · 512 · 2 · 6.7e9 ≈ 3.5 PFLOP；
+  在 400 TFLOPS 的 A100 上约 8.8 s/step，而 loss 计算本身 < 0.1 ms。
+  因此工程优化点全在"参考模型 logps 离线预计算 + 缓存/共享 prefix 前向"上，
+  与这个 loss 函数无关；但 loss 里任何一个 inf/NaN 都会让整个训练 step 白跑。
+
+edge_cases:
+  - "使用 F.logsigmoid 保证大负值时不出现 log(0) 下溢"
+  - "ref_logps 不得携带梯度"
+  - "同时返回 loss, chosen_rewards, rejected_rewards"
+  - "对数比相减方向必须是 policy - ref，符号写反会让模型向劣化方向优化"
+  - "极端负 margin（beta·margin = -200）时 loss 必须有限（≈200）而不是 Inf/NaN"
+  - "policy == ref 时 loss 精确等于 ln 2 ≈ 0.6931"
+  - "非连续（slice 后）1-D 输入必须能直接处理"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "手写 -log(sigmoid(x)) 而非 -logsigmoid(x)，极端负 margin 下损失下溢为 Inf"
+    root_cause: |
+      loss 里写的是 ``-torch.log(torch.sigmoid(beta * margin)).mean()``。
+      当 ``beta * margin`` 非常负（例如 chosen 的对数概率比 rejected 低 2000 nats，
+      beta=0.1 时 x ≈ -200），fp32 的 ``sigmoid(-200)`` 会下溢为精确的 0.0，
+      随后 ``log(0) = -Inf``，loss 变成 +Inf；反向传播时
+      ``d(-log s)/ds = -1/s = -Inf`` 再乘 ``s'(x) = s(1-s) = 0`` 得到 NaN 梯度。
+      margin 正常的 bench 数据上完全正确，只有困难负样本 / 训练后期 margin 拉开时才爆，
+      而且一旦出现一个 Inf，整个 batch 的 mean 和之后的 Adam 动量状态都被污染。
+    symptom: "困难偏好样本上 loss 出现 Inf/NaN，训练 loss 曲线突然起飞，之后参数全变 NaN"
+    detection: "Gate 3 的 degenerate 极端负 margin 用例：forward 非有限值 + post_check 有限性 -> NUMERICAL_FAIL"
+  - variant: 2
+    file: buggy_2.py
+    title: "对数比相减符号写反（ref - policy 而非 policy - ref）"
+    root_cause: |
+      ``chosen_log_ratio = ref_chosen_logps - policy_chosen_logps``（以及 rejected 同理），
+      即隐式奖励方向整体反了。loss 于是变成"惩罚 chosen、奖励 rejected"：
+      形状、dtype、有限性全部合法，普通数值检查只能看到 loss 略高/略低；
+      但梯度方向是反的，训练越久模型越倾向于生成被标注为 rejected 的回答，
+      对齐指标（reward accuracy）会从 ~50% 一路跌向 0%。这是 DPO 实现里最致命的符号事故。
+    symptom: "loss 数值与基准不符，训练后 chosen_reward < rejected_reward，偏好准确率反向下降"
+    detection: "Gate 3 的 normal / prime 用例前向数值不符；post_check 校验 rewards == beta·(policy-ref) 符号 -> NUMERICAL_FAIL"
+
+defense_qa:
+  - question: "DPO 训练中经常观察到 chosen 和 rejected 的对数概率同时下降（只是 rejected 降得更快），原因是什么？工程上如何缓解？"
+    answer: |
+      根因是 DPO 的目标只约束"两者的差"（隐式奖励差），并不约束各自的绝对对数概率。
+      从梯度看：∇L = -beta·sigma(-beta·margin)·(∇log pi(y_w) - ∇log pi(y_l))，
+      方向是最小化 loss，即拉大 margin；但语言模型的 softmax 是全局耦合的，
+      提升某些回答的似然往往以压低其它回答为代价，同时 vLLM 长度归一化 / EOS 概率漂移
+      会让两条序列的绝对 logp 都轻微下滑（reward hacking 的典型表现叫 likelihood displacement）。
+      只要 chosen 相对 rejected 仍有优势，偏好目标依然在被优化，但绝对似然下降会伤害
+      生成质量与下游能力。缓解：(1) 在 DPO loss 上再加 SFT/NLL 辅助项（RPO、DPO+NLL）；
+      (2) 调整 beta（beta 越大越贴近参考模型）；(3) 用长度归一化的 logps；
+      (4) 参考模型-free 的变体（SimPO/CPO）；(5) 定期用 held-out 集监控绝对 logp 与生成质量。
+    calculation: |
+      设 ref 对两条回答的 logp 都是 -50（MLE 已收敛）。
+      一步更新后：chosen logp = -60（下降 10），rejected logp = -80（下降 30）。
+      chosen_reward = beta·((-60) - (-50)) = 0.1·(-10) = -1.0
+      rejected_reward = 0.1·((-80) - (-50)) = 0.1·(-30) = -3.0
+      margin = (-10) - (-30) = 20 nats，beta·margin = 2.0
+      loss = -logsigmoid(2.0) = log(1+e^-2.0) = 0.1269（远低于起点 ln2=0.6931）
+      —— 偏好目标学得很好，但两条回答的绝对似然都掉了；这正是"reward 上升、生成变差"的账。
+
+  - question: "DPO 的 beta 起什么作用？beta -> 0 和 beta -> 无穷分别退化成什么？为什么默认 0.1？"
+    answer: |
+      beta 是隐式奖励里 KL 锚点的强度：r = beta·log(pi_theta/pi_ref)，loss 对 margin 的
+      敏感度由 beta·margin 决定。从 DPO 的闭式解上看，最优策略满足
+      pi*(y|x) ∝ pi_ref(y|x)·exp(r*(x,y)/beta)，beta 越小越允许偏离参考模型。
+      beta → 0：log(pi/pi_ref) 前的系数消失，最优策略趋向于在偏好数据上"过拟合"，
+      容易 reward hacking、输出多样性崩塌；beta → 无穷：beta·margin 很大，
+      只要 margin 不为 0，loss 梯度 sigma(-beta·margin) → 0，相当于把策略钉死在参考模型上，
+      学不到偏好。默认 0.1 是经验折中：典型 margin（logp 差）在 1~10 nats 量级，
+      beta=0.1 时 beta·margin ∈ [0.1, 1]，loss 处于梯度最敏感的非饱和区。
+    calculation: |
+      取典型 margin = 5 nats 的困难偏好对：
+      beta=0.1 -> x=0.5, loss=-logsigmoid(0.5)=0.474, 梯度权重 sigma(-0.5)=0.377；
+      beta=1.0 -> x=5.0, loss=0.0067, 梯度权重 sigma(-5)=0.0067（几乎不学）；
+      beta=0.01 -> x=0.05, loss=0.699, 梯度权重 sigma(-0.05)=0.488（非常激进，几乎不受 ref 约束）。
+      可见 beta 每放大 10 倍，同等 margin 下的有效梯度权重下降约 10 倍，
+      这就是"beta 太小训崩、beta 太大训不动"的定量原因。
+
+mock_fit: ["T2"]
+tags: ["dpo", "rlhf", "preference-optimization", "logsigmoid", "numerical-stability", "implicit-reward"]

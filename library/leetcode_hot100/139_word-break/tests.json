@@ -1,0 +1,78 @@
+{
+  "core": [
+    {
+      "args": [
+        "leetcode",
+        [
+          "leet",
+          "code"
+        ]
+      ],
+      "expected": true
+    },
+    {
+      "args": [
+        "applepenapple",
+        [
+          "apple",
+          "pen"
+        ]
+      ],
+      "expected": true
+    },
+    {
+      "args": [
+        "catsandog",
+        [
+          "cats",
+          "dog",
+          "sand",
+          "and",
+          "cat"
+        ]
+      ],
+      "expected": false
+    },
+    {
+      "args": [
+        "a",
+        [
+          "b"
+        ]
+      ],
+      "expected": false
+    },
+    {
+      "args": [
+        "aaaaaaa",
+        [
+          "aaaa",
+          "aaa"
+        ]
+      ],
+      "expected": true
+    }
+  ],
+  "acm": [
+    {
+      "input": "leetcode\n2\nleet code\n",
+      "output": "true\n"
+    },
+    {
+      "input": "applepenapple\n2\napple pen\n",
+      "output": "true\n"
+    },
+    {
+      "input": "catsandog\n5\ncats dog sand and cat\n",
+      "output": "false\n"
+    },
+    {
+      "input": "a\n1\nb\n",
+      "output": "false\n"
+    },
+    {
+      "input": "aaaaaaa\n2\naaaa aaa\n",
+      "output": "true\n"
+    }
+  ]
+}

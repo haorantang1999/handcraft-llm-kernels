@@ -1,0 +1,23 @@
+id: VLM049
+slug: blip-med-structure
+title: BLIP 的 MED 结构是什么？
+category: 基石模型
+section: 五、基石模型
+difficulty: Hard
+tags: [BLIP, MED, 共享参数, 注意力掩码]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - MED 是多模态编码-解码混合：三种模式共享同一套 Transformer 参数，靠不同的自注意力掩码切换
+  - 单模态编码器：图像和文本各自独立编码、互不可见，对应图文对比（ITC）；图-文编码器：文本可双向关注图像但图像不关注文本，输出融合表示，对应图文匹配（ITM）；图-文解码器：因果掩码做自回归生成，图像可通过交叉注意力被文本看到，对应描述与问答生成
+  - 一份参数同时承担对比、匹配、生成三类目标，比单目标模型泛化更好
+follow_ups:
+  - question: MED 的三种模式是怎么靠注意力掩码切换的？
+    answer: 单模态编码器让图像与文本各自独立编码、互不可见；图-文编码器让文本双向关注图像而图像不关注文本，输出融合表示；图-文解码器用因果掩码做自回归，图像通过交叉注意力被文本看到。
+  - question: 一份共享参数承担三种目标，为什么反而泛化更好？
+    answer: 对比、匹配、生成三类任务共享同一套 Transformer 参数，分别提供粗对齐、细粒度匹配和生成能力，多任务信号互补；相比只做单一目标的模型，学到的表示更全面，泛化更好。
+related_items: [T1-06, T1-03, T1-07]

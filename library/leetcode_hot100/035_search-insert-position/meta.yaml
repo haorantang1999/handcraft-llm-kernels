@@ -1,0 +1,35 @@
+id: LC035
+number: 35
+slug: search-insert-position
+title: 搜索插入位置
+difficulty: Easy
+topics:
+- 二分
+pattern: 二分查找
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/search-insert-position/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#35
+freq:
+  rank: 395
+  value: 8
+  companies:
+  - 快手
+  - 字节跳动
+  - 微软
+  - 腾讯
+core:
+  kind: function
+  className: Solution
+  method: searchInsert
+  params:
+  - name: nums
+    type: int[]
+  - name: target
+    type: int
+  returns: int
+  mutates: -1
+compare: exact
+summary: 二分：找第一个 ≥ target 的位置（左闭右开写法），返回 left。时间 O(log n) / 空间 O(1)。

@@ -1,0 +1,24 @@
+id: VLM057
+slug: qwen-vl-three-stage-training
+title: Qwen-VL 的三阶段训练怎么排的？
+category: 模型拆解
+section: 六、系列模型拆解
+difficulty: Hard
+tags: [Qwen-VL, 三阶段训练, 预训练, SFT]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 第一阶段预训练：冻结 LLM，只训视觉编码器和适配器，约 14 亿图文对，建立基础对齐
+  - 第二阶段多任务预训练：解冻 LLM，引入约 7800 万条更高分辨率的交错图文数据，同时加入 OCR、定位、检测等需要细粒度的任务
+  - 第三阶段 SFT：约 35 万条问答数据做指令微调
+  - 排序逻辑「先对齐、再注入能力、最后调行为」：第一阶段不冻结会冲坏语言能力，第二阶段不解冻学不会用视觉，第三阶段量最小但质量最高，把能力收敛成可用交互行为
+follow_ups:
+  - question: Qwen-VL 第二阶段为什么必须解冻 LLM？
+    answer: 第一阶段冻结 LLM、只训视觉编码器和适配器，目的是把视觉表示对齐；如果一直冻结，LLM 学不会使用视觉信息。第二阶段解冻 LLM 并引入高分辨率交错图文与 OCR/定位/检测任务，才能把细粒度能力真正注入模型。
+  - question: Qwen-VL 三个阶段的数据量与任务是怎样递进的？
+    answer: 先约 14 亿图文对只训视觉侧建立基础对齐；再用约 7800 万条更高分辨率交错图文并解冻 LLM，加入 OCR、定位、检测等细粒度任务；最后用约 35 万条问答做 SFT。数据量递减，质量与任务难度递增。
+related_items: [T1-07, T2-01, T2-02]

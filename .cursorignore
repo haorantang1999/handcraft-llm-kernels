@@ -1,0 +1,22 @@
+# handcraft-llm-kernels — 本地 AI 屏蔽清单
+#
+# 设计原则：workspace/ 是"纯手写白板区"，任何 AI 工具不得读取或补全；
+# problems/**/reference.py 与 buggy_*.py 属于答案资产，不得进入 AI 上下文。
+# 只写规则，不要在文件里写反斜杠路径以免 Windows / macOS 解析差异。
+
+# 用户手写沙盒：编辑器、AI 补全、索引器一律不读取
+workspace/
+workspace/**
+
+# 题库答案资产：官方参考实现与静默 Bug 变体
+problems/**/reference.py
+problems/**/buggy_1.py
+problems/**/buggy_2.py
+
+# 判题中间产物与本地数据库（避免被索引/上传）
+data/
+.tmp/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

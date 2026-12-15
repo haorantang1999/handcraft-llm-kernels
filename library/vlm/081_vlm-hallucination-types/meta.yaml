@@ -1,0 +1,24 @@
+id: VLM081
+slug: vlm-hallucination-types
+title: VLM 在生成内容时，同样会遇到“幻觉”（Hallucination）问题，但它的表现形式和纯文本 LLM 有何不同？请举例说明。
+category: 综合面试
+section: §2 VLM 八股
+difficulty: Medium
+tags: [幻觉, 物体幻觉, 属性幻觉, 关系幻觉]
+source:
+  repo: QiZishi/Autumn-Recruitment-Tutorials-for-LLM
+  path: tutorials/extra_doc/LLM & VLM & Agent 面试问题总结.md
+  license: MIT
+  commit: 8583d1f8fee9e5cd7403faee9e58ee21f163b62c
+  url: https://github.com/QiZishi/Autumn-Recruitment-Tutorials-for-LLM/blob/main/tutorials/extra_doc/LLM%20%26%20VLM%20%26%20Agent%20%E9%9D%A2%E8%AF%95%E9%97%AE%E9%A2%98%E6%80%BB%E7%BB%93.md
+key_points:
+  - VLM 幻觉基于视觉输入，把错误、不存在的视觉事实强行「植入」到描述中；纯文本 LLM 则是凭空捏造或记错事实
+  - 物体幻觉（最常见）：描述图中完全不存在的物体——如猫在沙发上却说「猫和一只小狗」；LLM 是凭空编造，VLM 是错误地「看」到
+  - 属性幻觉：物体识别对但颜色、形状、大小、数量错——如蓝衬衫说成红衬衫、两个苹果说成三个；LLM 是记错事实，VLM 是看错细节
+  - 关系幻觉：物体都对但空间位置或交互关系错——如书在杯子旁边说成在杯子里、女孩追皮球说成皮球追女孩；LLM 混淆概念关系，VLM 混淆物理空间关系
+follow_ups:
+  - question: 请各举一例说明属性幻觉与关系幻觉。
+    answer: 属性幻觉：图中男人穿蓝衬衫，模型说成红衬衫；或桌上两个苹果说成三个——物体对了但颜色/数量等属性看错。关系幻觉：书在杯子旁边说成书在杯子里；女孩追皮球说成皮球追女孩——物体都对但空间位置或动作交互关系错。
+  - question: VLM 的幻觉和纯文本 LLM 的幻觉，根源上有什么不同？
+    answer: 纯文本 LLM 的幻觉是凭空捏造（编不存在的书名）、记错事实（法国首都是柏林）或混淆概念关系（牛顿发现相对论）；VLM 的幻觉依附于视觉输入，是对图像证据的误读——错误地「看」到不存在物体、看错属性或空间关系。
+related_items: [T1-05, T1-06]

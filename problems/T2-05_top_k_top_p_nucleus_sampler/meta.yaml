@@ -1,0 +1,158 @@
+id: T2-05
+track: T2
+slug: top_k_top_p_nucleus_sampler
+title: 自回归推理采样器：Temperature + Top-K + Top-P (Nucleus) 联合过滤
+difficulty: Medium
+time_limit_min: 25
+requires_grad: false
+requires_cuda: false
+
+signature: "def sample_next_token(logits: torch.Tensor, temperature: float = 1.0, top_k: int = 0, top_p: float = 1.0, generator: Optional[torch.Generator] = None) -> torch.Tensor"
+
+banned_calls: []
+
+core_formula: |
+  x_i = logit_i / T                       （温度缩放发生在 Softmax 之前）
+  p_i = exp(x_i - max_j x_j) / Σ_j exp(x_j - max_j x_j)
+
+  Top-K：保留概率最大的 K 个 token（top_k=0 表示关闭；top_k >= V 等价于关闭）
+
+  Top-P (nucleus)：把 p 按降序排列为 p_(1) >= p_(2) >= ...，
+      取最小的 k 使得 Σ_{i=1..k} p_(i) >= top_p，
+      nucleus = {σ(1), ..., σ(k)}，其中 σ 是排序置换；
+      等价掩码 keep_(i) = ( Σ_{j<i} p_(j) <= top_p ) —— 即“右移一位”的累积概率掩码，
+      它保证第一个跨越 top_p 的 token 被保留，且天然至少保留 argmax。
+
+  采样：token ~ Categorical(p ⊙ 1[nucleus])，返回值必须是**原始词表索引**（不是排序名次）。
+
+  T = 0：token = argmax_i logit_i（确定性贪心，必须在除法前短路，否则 logits/0 产生 inf/nan）。
+
+io_contract:
+  inputs:
+    - name: logits
+      shape: "[B, V]"
+      dtype: "float32 / float16 / bfloat16"
+      note: "B = 当前 batch 的请求数，V = 词表大小；必须支持非连续（transpose 后）张量"
+    - name: temperature
+      shape: "标量 float"
+      dtype: "python float"
+      note: "= 0.0 时退化为逐行贪心 argmax；> 0 时对 logits 做除法"
+    - name: top_k
+      shape: "标量 int"
+      dtype: "python int"
+      note: "0 表示关闭；top_k >= V 时等价于关闭"
+    - name: top_p
+      shape: "标量 float"
+      dtype: "python float"
+      note: "1.0 表示关闭；0 < top_p < 1 时启用 nucleus 过滤"
+    - name: generator
+      shape: "torch.Generator | None"
+      dtype: "CPU generator"
+      note: "采样随机源；相同种子的 generator 必须给出逐位一致的结果"
+  outputs:
+    - name: tokens
+      shape: "[B]"
+      dtype: "torch.int64"
+      note: "每行一个真实 token_id，取值范围 [0, V)"
+
+roofline: |
+  采样器是典型的 Memory-bound + launch-bound 算子：每个 decode step 只处理
+  [B, V] 的 logits，FLOPs ≈ 3V（温度缩放 + softmax + cumsum），访存 4V 字节（fp32）。
+  以 V = 152064（Qwen 词表）、B = 32、fp32 为例：logits 共 32 × 152064 × 4B ≈ 18.6MB，
+  H100 3.35TB/s 只需 ≈ 5.5µs 就能读完；算术强度 ≈ 3 FLOP / 4 byte ≈ 0.75 FLOP/byte，
+  远低于 H100 的 ~80 FLOP/byte 拐点，因此是纯 Memory-bound。
+  真正拖慢延迟的是 torch.sort：比较次数 ≈ V·log2(V) ≈ 152064 × 17.2 ≈ 2.6×10^6，
+  外加 softmax / cumsum / multinomial 多个 kernel 的 launch 开销（每个 ~3~5µs）。
+  工业优化方向：把 temperature/top-k/top-p/采样融合成 1~2 个 kernel，用 partial
+  selection（维护大小 K 的最小堆或桶选）替代全排序，并且把过滤放到 log 空间避免
+  重复归一化 —— 目标是把每步采样从几十 µs 压到 ~10µs 以内。
+
+edge_cases:
+  - "temperature=0.0 时退化为确定性贪心 argmax，且不得执行 logits/0"
+  - "首 Token 概率本身已大于 top_p (如 0.98 > 0.9) 时必须至少保留概率最大的第 1 个 Token 不可全部置为 -inf"
+  - "排序过滤后的掩码必须通过 scatter 准确映射回原始词表索引，返回真实 token_id 而不是排名序号"
+  - "top_k 大于等于词表长度 V 时等价于关闭 Top-K，不得越界或报错"
+  - "非连续（transpose 得到的）logits 必须能正确采样"
+  - "同一个 generator 种子下，候选实现与参考实现必须逐位采样出一致的 token（确定性）"
+  - "输出必须是 int64 且每个 token_id 落在 [0, V)"
+
+silent_bugs:
+  - variant: 1
+    file: buggy_1.py
+    title: "Top-P 累积概率掩码未右移一位，误杀第一个跨越阈值的 Token"
+    root_cause: |
+      参考实现的 nucleus 掩码是 keep_i = (cumsum_i - p_i <= top_p)，等价于把
+      “累计概率 > top_p”的掩码右移一位；buggy_1 里写成了 keep_i = (cumsum_i <= top_p)，
+      直接拿包含自身的累计概率去比较。后果：第一个让累计概率跨过 top_p 的 token 被
+      错误 mask 成 -inf，nucleus 少了一个本应保留的边界 token；代码里额外写的
+      keep[..., 0] = True 只是防止整行 -inf 的防御，并没有修复语义。
+      默认参数 top_p=1.0 时 cumsum 恒 <= 1，掩码不生效，所以常规用例完全正确。
+    symptom: |
+      nucleus 边界 token 被系统性丢弃：在“首 token 概率 0.45、次 token 0.44、top_p=0.5”
+      的分布上，正确实现约 49% 概率采到 token 1，错误实现永远采不到 token 1（只剩 token 0）。
+    detection: "Gate 3 的 degenerate_top_p_boundary 用例（32 行同分布 + 固定 generator 种子）与参考逐位比对 → NUMERICAL_FAIL"
+  - variant: 2
+    file: buggy_2.py
+    title: "过滤分支在排序名次空间采样，忘记 scatter 回原始词表索引"
+    root_cause: |
+      buggy_2 把采样拆成两条路径：无过滤（top_k=0 且 top_p=1.0）时直接在原始概率上
+      multinomial，完全正确；一旦启用 top_k 或 top_p<1，就在 sorted_logits 上做 softmax
+      后直接 multinomial，返回的是排序名次 rank，而不是把概率 scatter 回原词表索引
+      （probs.scatter_(1, sorted_index, probs_sorted)）后采样得到的真实 token_id。
+    symptom: |
+      只要启用过滤，返回值就落在 [0, top_k) 的名次空间（峰值 token 通常返回 0），
+      词表尾部 token 永远采不到；默认参数的 normal 用例因为走快速路径而完全正常。
+    detection: "Gate 3 的 prime_shape / degenerate_top_k_gt_vocab / degenerate_top_p_first_token / noncontiguous_view 用例确定性失败 → NUMERICAL_FAIL"
+
+defense_qa:
+  - question: "如果先做 Softmax 再按温度缩放，和先将 Logits 除以温度 T 再做 Softmax 等价吗？Top-K 与 Top-P 谁应该先执行？"
+    answer: |
+      不等价。温度缩放必须在 Softmax 之前作用于 logits：softmax(z/T)_i = exp(z_i/T) / Σ_j exp(z_j/T)。
+      若先算 p = softmax(z) 再把 p 除以 T，得到的 p_i/T 既不再归一化（和变成 1/T），
+      也不是任何温度下的 Softmax —— 相当于把概率等比缩小后直接丢掉归一化，分布形状完全错了。
+      工程上另一种等价写法是 softmax(z/T) = softmax(log p / T)：在 log-prob 空间除温度，
+      这样 top-k/top-p 的过滤可以全部在 log 空间完成，vLLM 的采样器就是这么实现的。
+      顺序上 HuggingFace / vLLM 默认先 Top-K 再 Top-P：Top-K 先把候选截到 K 个，
+      Top-P 的累计概率只在这 K 个上计算，阈值语义稳定且计算量从 O(V) 降到 O(K)；
+      反过来先 Top-P 会让 nucleus 包含长尾，计算量大且阈值行为受长尾影响。
+    calculation: |
+      例：logits z = [2.0, 1.0, 0.0]，T = 0.5。
+      正确：softmax(z/T) = softmax([4, 2, 0]) = [0.981, 0.018, 0.0003]。
+      错误（先 softmax 再除 T）：softmax(z) = [0.665, 0.245, 0.090]，除以 0.5 得
+      [1.33, 0.49, 0.18]，和 = 2.0 而不是 1，根本不是概率分布。
+      V = 152064、K = 50 时：全排序比较次数 ≈ V·log2(V) ≈ 152064 × 17.2 ≈ 2.6×10^6；
+      维护大小 K 的最小堆做 partial selection ≈ V·log2(K) ≈ 152064 × 5.6 ≈ 8.5×10^5，
+      省约 3 倍；随后 Top-P 的 cumsum 只需 O(K)。
+  - question: "Top-P 的掩码为什么必须右移一位（cumsum - p_i），而不是直接 cumsum > top_p？两者差在哪里？"
+    answer: |
+      nucleus 的定义是“按概率降序的最小前缀集合，其累计概率首次达到 top_p”，
+      因此让累计概率跨越 top_p 的那个 token 本身属于 nucleus，必须保留。
+      正确掩码 keep_i = (Σ_{j<i} p_j <= top_p) 等价于 cumsum - p_i <= top_p，即把
+      “cumsum > top_p”的掩码右移一位。错误写法 keep_i = (cumsum_i <= top_p) 会丢掉
+      边界 token；更严重的是当 p_max > top_p 时它会把 argmax 也 mask 掉，如果一行里
+      所有 token 都被 mask 成 -inf，softmax 会产生 NaN、multinomial 直接报错。
+      所以工业实现里除了右移掩码，还会显式保证“至少保留 argmax”。
+    calculation: |
+      p = [0.45, 0.44, 0.11]，top_p = 0.5，cumsum = [0.45, 0.89, 1.00]。
+      正确（右移一位）：keep = [0, 0.45, 0.89] <= 0.5 = [True, True, False]
+        → nucleus {0, 1}，重归一化后概率 [0.506, 0.494]。
+      错误（未右移）：keep = [0.45, 0.89, 1.00] <= 0.5 = [True, False, False]
+        → nucleus {0}，概率 0.44 的边界 token 1 被误杀。
+      再看 p = [0.98, 0.01, 0.01]、top_p = 0.9：未右移掩码会得到 [False, False, False]，
+      整行 -inf → softmax NaN；右移掩码得到 [True, False, False]，正确保留 argmax。
+  - question: "temperature=0 时为什么必须直接 argmax，而不能把 0 代入 logits/T？采样器为什么必须显式接收 generator？"
+    answer: |
+      数学上 T → 0 时 softmax(z/T) 收敛到 one-hot(argmax(z))，采样退化为确定性贪心；
+      直接把 0 代进 z/T 会得到 ±inf（或 0/0 = nan），softmax 后整行 nan，结果不可用。
+      因此必须在做除法之前短路为 argmax，这既正确又省掉排序/softmax/采样的全部开销。
+      另外生产推理需要可复现解码（同一次请求重放、审计、回归测试都要逐位一致），
+      所以采样必须显式接收 torch.Generator，而不是依赖全局 RNG —— 否则同一 seed 下
+      多请求并发会互相污染随机序列。
+    calculation: |
+      logits = [3, 1, 0]，T = 1e-3：z/T = [3000, 1000, 0]，fp32 中 exp(3000) 直接溢出为 inf，
+      inf / inf = nan；而 T = 1 时 softmax = [0.844, 0.114, 0.042]。
+      所以 T=0 必须走 argmax 分支：返回 [0]，耗时 ≈ O(V) 一次扫描，而完整采样路径
+      至少包含 sort（O(V log V)）+ softmax + multinomial 三次全量扫描。
+
+mock_fit: ["T2", "T4"]
+tags: ["sampling", "top-k", "top-p", "nucleus", "decode", "memory-bound"]

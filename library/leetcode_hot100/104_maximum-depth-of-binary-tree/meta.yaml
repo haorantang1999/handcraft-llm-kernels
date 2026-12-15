@@ -1,0 +1,38 @@
+id: LC104
+number: 104
+slug: maximum-depth-of-binary-tree
+title: 二叉树的最大深度
+difficulty: Easy
+topics:
+- 二叉树
+- DFS
+pattern: 二叉树
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/maximum-depth-of-binary-tree/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#104
+freq:
+  rank: 72
+  value: 91
+  companies:
+  - 字节跳动
+  - 腾讯
+  - 美团
+  - 百度
+  - 快手
+  - 猿辅导
+  - 微软
+  - 拼多多
+core:
+  kind: function
+  className: Solution
+  method: maxDepth
+  params:
+  - name: root
+    type: tree
+  returns: int
+  mutates: -1
+compare: exact
+summary: 深度优先：depth = 1 + max(左子树深度, 右子树深度)，递归到空节点返回 0。时间 O(n) / 空间 O(h)。

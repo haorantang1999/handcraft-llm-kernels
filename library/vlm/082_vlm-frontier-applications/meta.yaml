@@ -1,0 +1,23 @@
+id: VLM082
+slug: vlm-frontier-applications
+title: 除了图片描述和视觉问答（VQA），你还能列举出 VLM 的哪些前沿或具有潜力的应用方向？
+category: 综合面试
+section: §2 VLM 八股
+difficulty: Easy
+tags: [应用方向, 多模态对话, Agent, 医疗, 教育]
+source:
+  repo: QiZishi/Autumn-Recruitment-Tutorials-for-LLM
+  path: tutorials/extra_doc/LLM & VLM & Agent 面试问题总结.md
+  license: MIT
+  commit: 8583d1f8fee9e5cd7403faee9e58ee21f163b62c
+  url: https://github.com/QiZishi/Autumn-Recruitment-Tutorials-for-LLM/blob/main/tutorials/extra_doc/LLM%20%26%20VLM%20%26%20Agent%20%E9%9D%A2%E8%AF%95%E9%97%AE%E9%A2%98%E6%80%BB%E7%BB%93.md
+key_points:
+  - 多模态对话系统与个人助手：围绕图片、截图进行多轮深入对话（如看冰箱图片问今晚做什么菜）
+  - 视觉定位与指令执行：UI 自动化（指挥 VLM 点击指定按钮）、具身智能（作为机器人「大脑」理解实时画面并规划动作）
+  - 专业领域视觉分析：医疗影像辅助解读、工业质检、保险定损；内容创作与代码生成：设计草图/UI 截图生成前端代码、图表解读；教育与无障碍：视障实时场景描述、拍题讲解
+follow_ups:
+  - question: 具身智能场景里 VLM 扮演什么角色？
+    answer: 作为机器人的「大脑」：理解摄像头捕捉的实时画面，并根据自然语言指令（如「把桌上的红苹果拿给我」）规划并执行动作，属于视觉定位与指令执行方向。
+  - question: 为什么 UI 自动化适合用 VLM 做视觉定位？
+    answer: VLM 能理解「点击那个写着『提交』的蓝色按钮」这类自然语言指令，并在图像上定位按钮位置，把指令转化为可执行操作；相比依赖固定控件树或坐标，视觉定位更贴近人看界面的方式。
+related_items: [T1-06]

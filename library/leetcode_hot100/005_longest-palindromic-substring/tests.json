@@ -1,0 +1,50 @@
+{
+  "core": [
+    {
+      "args": [
+        "babad"
+      ],
+      "expected": "bab"
+    },
+    {
+      "args": [
+        "cbbd"
+      ],
+      "expected": "bb"
+    },
+    {
+      "args": [
+        "a"
+      ],
+      "expected": "a"
+    },
+    {
+      "args": [
+        "ac"
+      ],
+      "expected": "a"
+    }
+  ],
+  "acm": [
+    {
+      "input": "babad\n",
+      "output": "bab\n"
+    },
+    {
+      "input": "cbbd\n",
+      "output": "bb\n"
+    },
+    {
+      "input": "a\n",
+      "output": "a\n"
+    },
+    {
+      "input": "ac\n",
+      "output": "a\n"
+    },
+    {
+      "input": "abb\n",
+      "output": "bb\n"
+    }
+  ]
+}

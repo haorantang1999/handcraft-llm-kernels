@@ -1,0 +1,39 @@
+id: LC034
+number: 34
+slug: find-first-and-last-position-of-element-in-sorted-array
+title: 在排序数组中查找元素的第一个和最后一个位置
+difficulty: Medium
+topics:
+- 二分
+pattern: 二分查找
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/find-first-and-last-position-of-element-in-sorted-array/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#34
+freq:
+  rank: 61
+  value: 103
+  companies:
+  - 字节跳动
+  - 腾讯
+  - 阿里巴巴
+  - 快手
+  - 美团
+  - 百度
+  - 虾皮
+  - 微软
+core:
+  kind: function
+  className: Solution
+  method: searchRange
+  params:
+  - name: nums
+    type: int[]
+  - name: target
+    type: int
+  returns: int[]
+  mutates: -1
+compare: exact
+summary: 两次二分：lower_bound 找第一个 ≥ target，upper_bound 找第一个 > target，两者区间即答案；不存在返回 [-1,-1]。时间 O(log n) / 空间 O(1)。

@@ -1,0 +1,23 @@
+id: VLM025
+slug: why-projector-needed
+title: 为什么非要有个映射器？
+category: 映射器与对齐
+section: 三、映射器
+difficulty: Easy
+tags: [映射器, 维度对齐, 语义对齐, 长度适配]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 映射器要同时解决维度对齐和语义对齐，而语义对齐才是关键：视觉编码器输出的向量分布与 LLM 文本嵌入分布无关，必须用图文数据训一个映射器做翻译
+  - 还兼着长度适配的活：视觉 token 通常远多于文本 token，得把视觉序列压到 LLM 能接受的规模
+  - 不想用映射器就只能走原生多模态，让 LLM 直接吃 patch，但那要从头做大规模联合预训练，成本高一个量级
+follow_ups:
+  - question: 映射器承担的「长度适配」具体指什么？
+    answer: 视觉编码器输出的 token 数往往远多于同一内容的文本 token，直接送进 LLM 会让序列过长、注意力与 KV Cache 成本飙升；映射器（尤其查询式/卷积式）负责把视觉序列压到 LLM 能接受的规模。
+  - question: 如果完全不要映射器，架构上会退化成什么？
+    answer: 只能走原生多模态路线，让 LLM 直接消费切 patch 后的原始信号，视觉与语言从头联合预训练；这需要大规模图文对、纯文本配比和大量算力，成本比「编码器 + 映射器 + 现成 LLM」高一个量级。
+related_items: [T1-06, T1-07]

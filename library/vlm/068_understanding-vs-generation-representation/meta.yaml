@@ -1,0 +1,24 @@
+id: VLM068
+slug: understanding-vs-generation-representation
+title: 理解要的表示和生成要的表示为什么打架？
+category: 原生架构与落地
+section: 七、原生架构与落地
+difficulty: Hard
+tags: [不变性, 等变性, 双表示, 开放问题]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 理解需要不变性：对无关变化不敏感，猫在图的哪个位置、什么姿态都应归到「猫」，所以编码器会主动丢弃位置、尺度、纹理细节
+  - 生成需要等变性：必须知道每个像素的确切位置和颜色才能重建图像，任何被丢弃的细节都是永久损失
+  - 例子：「把这张图里的杯子右移 3 厘米」——理解侧只关心「有杯子」，生成侧必须精确知道每个像素该往哪搬
+  - 调和方案有两类：解耦双表示（同一主干在末端分出语义分支和细节分支）、分层表示（低层特征用于生成、高层特征用于理解）；到现在没有方案真正解决，仍是开放问题
+follow_ups:
+  - question: 为什么理解侧「丢弃位置」是有益的，生成侧却致命？
+    answer: 理解追求不变性：猫在哪个位置、什么姿态都应归到「猫」，丢弃位置/尺度/纹理等无关变化能让语义更稳定；生成追求等变性，必须知道每个像素的确切位置和颜色才能重建，任何丢弃的细节都是永久损失。
+  - question: 目前有哪些调和理解与生成表示冲突的思路？
+    answer: 主要有两类：解耦双表示，同一主干在末端分出语义分支和细节分支；分层表示，低层特征用于生成、高层特征用于理解。但源答案强调，到现在还没有方案真正解决这个冲突，仍是开放问题。
+related_items: [T1-05]

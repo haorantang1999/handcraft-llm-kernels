@@ -1,0 +1,41 @@
+id: LC236
+number: 236
+slug: lowest-common-ancestor-of-a-binary-tree
+title: 二叉树的最近公共祖先
+difficulty: Medium
+topics:
+- 二叉树
+pattern: 二叉树
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/lowest-common-ancestor-of-a-binary-tree/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#236
+freq:
+  rank: 22
+  value: 267
+  companies:
+  - 字节跳动
+  - 快手
+  - 微软
+  - 美团
+  - 腾讯
+  - 百度
+  - 猿辅导
+  - 虾皮
+core:
+  kind: function
+  className: Solution
+  method: lowestCommonAncestor
+  params:
+  - name: root
+    type: tree
+  - name: p
+    type: int
+  - name: q
+    type: int
+  returns: int
+  mutates: -1
+compare: exact
+summary: 后序递归：左右子树分别找 p/q，若两侧都有结果则当前节点即 LCA；否则返回非空的一侧。时间 O(n) / 空间 O(h)。

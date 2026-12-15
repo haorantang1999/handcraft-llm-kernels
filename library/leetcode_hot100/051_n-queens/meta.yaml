@@ -1,0 +1,37 @@
+id: LC051
+number: 51
+slug: n-queens
+title: N 皇后
+difficulty: Hard
+topics:
+- 回溯
+pattern: 回溯
+source:
+  repo: Hubert-hwk/hot100-judge
+  url: https://leetcode.cn/problems/n-queens/
+  license: MIT
+  commit: 038c0b5dd5c8198017ad2c1f1450f94317542d13
+  data_path: public/data/problems.json#51
+freq:
+  rank: 185
+  value: 27
+  companies:
+  - 字节跳动
+  - 滴滴
+  - 美团
+  - 华为
+  - 虾皮
+  - 快手
+  - 腾讯
+  - 京东
+core:
+  kind: function
+  className: Solution
+  method: solveNQueens
+  params:
+  - name: n
+    type: int
+  returns: string[][]
+  mutates: -1
+compare: unordered
+summary: 回溯 + 冲突数组：逐行放置皇后，用 cols/d1/d2 三个布尔数组 O(1) 判断列与两条对角线冲突。时间 O(n!) / 空间 O(n)。

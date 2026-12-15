@@ -1,0 +1,4 @@
+# ListNode 由评测环境提供，请勿重复定义
+def reverseList(head):
+    # TODO: 返回反转后的链表头
+    pass

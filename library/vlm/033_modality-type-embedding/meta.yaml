@@ -1,0 +1,23 @@
+id: VLM033
+slug: modality-type-embedding
+title: 模态类型编码解决什么问题？
+category: 映射器与对齐
+section: 三、映射器
+difficulty: Medium
+tags: [模态类型编码, 多图, 模态分隔符, 长上下文]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 它让 LLM 知道每个 token 来自哪个模态：图像、文本、音频 token 拼进同一序列时，没有这个信号，模型会把视觉 token 当成某种奇怪的文本词去解释
+  - 不加的后果在多图场景最明显：模型会把两张图的内容混着说，因为它判断不出哪些 token 属于第一张图
+  - 实务上通常还要配一个模态分隔符，把「类型」和「边界」分开表达，这样多图、图文交错的长上下文才稳定
+follow_ups:
+  - question: 多图场景为什么特别依赖模态类型编码？
+    answer: 多图输入把两组视觉 token 拼进同一序列，没有类型信号时模型判断不出哪些 token 属于第一张图、哪些属于第二张图，容易把两张图的内容混着说；加上模态类型编码（并配合分隔符）才能区分来源与边界。
+  - question: 模态类型编码和模态分隔符分别负责什么？
+    answer: 模态类型编码负责告诉 LLM 每个 token 来自哪个模态；模态分隔符负责标出模态块的起止边界。两者把「类型」和「边界」分开表达，配合使用才能让多图与图文交错长上下文保持稳定。
+related_items: [T1-02, T0-04]

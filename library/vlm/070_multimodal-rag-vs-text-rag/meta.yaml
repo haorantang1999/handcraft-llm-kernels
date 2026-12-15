@@ -1,0 +1,24 @@
+id: VLM070
+slug: multimodal-rag-vs-text-rag
+title: 多模态 RAG 和文本 RAG 差在哪？
+category: 原生架构与落地
+section: 七、原生架构与落地
+difficulty: Hard
+tags: [多模态RAG, 图文块, 跨模态检索, 版面结构]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 检索单元不同：文本 RAG 切段落，多模态 RAG 要切「图文块」——一张图加它的标题和正文引用必须保持在一起，切开了图就没语境
+  - 检索方式不同：文本检索用文本 embedding 就够，多模态检索必须用跨模态向量才能用文字查图；但跨模态相似度绝对阈值不可靠，通常需要「文本检索粗筛 + 跨模态精排」两级组合
+  - 上下文利用不同：图文交错的长上下文对位置极其敏感（顺序、分隔符、模态标记都会显著影响回答），且图占的 token 远多于文本，检索数量必须更保守
+  - 文档场景里版面结构是关键：表头与单元格的对应、图注的归属，这些在纯文本 RAG 里根本不存在
+follow_ups:
+  - question: 为什么多模态 RAG 要采用「文本检索粗筛 + 跨模态精排」两级组合？
+    answer: 跨模态相似度的绝对阈值不可靠，单靠跨模态分数难以设定稳定阈值；所以先用文本检索（标题、正文、图注）粗筛出候选图文块，再用跨模态向量做精排，兼顾召回与排序质量。
+  - question: 多模态 RAG 为什么检索数量必须比文本 RAG 更保守？
+    answer: 图本身占的 token 远多于文本，多塞几张图就会挤占 LLM 上下文；而且图文交错的长上下文对顺序、分隔符、模态标记极其敏感，检索过多反而会干扰定位与回答质量，所以要更保守。
+related_items: [T1-07]

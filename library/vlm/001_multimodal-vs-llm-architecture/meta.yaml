@@ -1,0 +1,23 @@
+id: VLM001
+slug: multimodal-vs-llm-architecture
+title: 多模态模型和纯文本 LLM，架构上差在哪？
+category: 基础概念
+section: 一、多模态的基本盘
+difficulty: Easy
+tags: [架构, 编码器, 映射器, 模态鸿沟]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 架构差异在输入侧：LLM 直接吃离散 token，图像/音频/视频是连续信号，必须先经编码器变成向量序列、再经映射器投影到 LLM 嵌入维度
+  - 多模态模型 = 模态编码器 + 映射器 + 一个基本不动的 LLM
+  - 真正难点不是把模块接上，而是让投影后的视觉向量落进 LLM 已经理解的语义邻域（即模态鸿沟）
+follow_ups:
+  - question: 既然只差在输入侧，为什么不能跳过编码器、把像素直接拼进 LLM 的输入序列？
+    answer: 像素矩阵不是 LLM 能直接消费的嵌入向量。理论上可以走原生多模态路线，把原始信号切 patch 直接塞进去，但那要从头做大规模联合预训练，成本高一个量级；工业界主流仍是用专门编码器先压成语义表示，再经映射器接入 LLM。
+  - question: 如果只做一层维度对齐的线性投影，能解决「模态鸿沟」吗？
+    answer: 不能。维度不匹配一层线性层就能解决，但视觉编码器的向量分布与 LLM 文本嵌入分布毫无关系，直接投影过去 LLM 看到的仍是乱码；映射器必须在图文数据上训练，把视觉特征重组为 LLM 能认的「类词向量」。
+related_items: [T1-05, T1-07]

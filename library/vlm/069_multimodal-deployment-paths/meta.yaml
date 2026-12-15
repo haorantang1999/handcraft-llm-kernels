@@ -1,0 +1,23 @@
+id: VLM069
+slug: multimodal-deployment-paths
+title: 多模态落地有四条路，怎么选？
+category: 原生架构与落地
+section: 七、原生架构与落地
+difficulty: Medium
+tags: [提示工程, 多模态RAG, 微调, 蒸馏, 选型]
+source:
+  repo: km1994/AIGC-Interview-Book
+  path: 26_Multimodal/readme.md
+  license: GPL-3.0
+  commit: 34966dae0672c56ac6a4486dc32251b164decc8d
+  url: https://github.com/km1994/AIGC-Interview-Book/blob/main/26_Multimodal/readme.md
+key_points:
+  - 四条路按成本从低到高：提示工程 → 多模态 RAG → 微调 → 蒸馏
+  - 提示工程不训模型，靠指令、few-shot 示例、思维链约束输出格式，任务清晰且模型能力够用就先试；多模态 RAG 针对模型能力够但缺私有知识，难点在图文对齐检索；微调用于能力不足或领域分布偏移严重（医学影像、工业质检），需要几百到几千条高质量样本；蒸馏用于效果达标但成本时延不允许时
+  - 决策顺序：先提示、再 RAG、再微调、最后蒸馏；每一步都先量化评估当前瓶颈是缺知识还是缺能力，别一上来就微调
+follow_ups:
+  - question: 怎么判断该走多模态 RAG 还是微调？
+    answer: 先量化当前瓶颈：如果模型能力够、只是缺私有知识，走多模态 RAG（难点在图文对齐检索）；如果是模型能力不足或领域分布偏移严重（医学影像、工业质检），才用微调，且通常需要几百到几千条高质量样本。
+  - question: 为什么强调「别一上来就微调」？
+    answer: 微调成本高，而且很多问题靠提示工程或多模态 RAG 就能解决；如果不先量化瓶颈是缺知识还是缺能力，很可能用错工具。按提示→RAG→微调→蒸馏逐级验证，每一级都先确认瓶颈所在。
+related_items: [T2-02, T3-04]

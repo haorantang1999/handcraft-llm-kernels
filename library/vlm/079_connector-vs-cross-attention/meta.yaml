@@ -1,0 +1,23 @@
+id: VLM079
+slug: connector-vs-cross-attention
+title: 请对比至少两种不同的 VLM 架构范式，并分析它们的优劣。
+category: 综合面试
+section: §2 VLM 八股
+difficulty: Hard
+tags: [架构范式, Connector, Cross-Attention, LLaVA, Flamingo]
+source:
+  repo: QiZishi/Autumn-Recruitment-Tutorials-for-LLM
+  path: tutorials/extra_doc/LLM & VLM & Agent 面试问题总结.md
+  license: MIT
+  commit: 8583d1f8fee9e5cd7403faee9e58ee21f163b62c
+  url: https://github.com/QiZishi/Autumn-Recruitment-Tutorials-for-LLM/blob/main/tutorials/extra_doc/LLM%20%26%20VLM%20%26%20Agent%20%E9%9D%A2%E8%AF%95%E9%97%AE%E9%A2%98%E6%80%BB%E7%BB%93.md
+key_points:
+  - 基于连接器（LLaVA、MiniGPT-4）：前期对齐、后期融合，视觉特征经轻量模块转成定长视觉 token 与文本拼接，由 LLM 统一处理；优势是训练推理高效、架构简洁、指令跟随强；劣势是信息瓶颈与融合较浅
+  - 基于跨模态注意力（Flamingo、BLIP-2）：边生成边融合，LLM 内部 Query 与视觉 K/V 做 Cross-Attention 动态注入视觉信息；优势是深度融合、少样本学习强、能动态捕捉视觉细节；劣势是架构复杂、训练成本高、推理较慢
+  - 总结：连接器架构是当前高性价比、高性能 VLM 的主流；跨模态注意力代表追求极致性能与深度融合的方向，但成本更高
+follow_ups:
+  - question: 连接器范式的「信息瓶颈」与「融合较浅」分别指什么？
+    answer: 信息瓶颈指视觉信息被连接器压缩成固定数量的视觉 token，转换中可能丢细节；融合较浅指视觉与语言的融合主要依赖 LLM 自身自注意力，不如显式跨模态注意力直接、深入。
+  - question: Flamingo 为什么在少样本学习上表现突出？
+    answer: 跨模态注意力在 LLM 的多层插入，视觉与语言交互发生得更深、更充分；源答案指出 Flamingo 证明了这种架构在上下文少样本学习（in-context few-shot learning）上表现极其出色，同时还能在生成长文本时动态关注图像不同部分。
+related_items: [T1-06, T1-07]
